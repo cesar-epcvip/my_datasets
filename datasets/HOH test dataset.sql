@@ -1,21 +1,22 @@
-/* HOH test dataset - v0.1.10 - 2025-06-30
+/* HOH test dataset - v0.1.11 - 2025-07-02
  *  Cesar
- *
- *	- ENG-27032 - added min_price, HOHA flag
- *	- added flags_ping_tree_tiers_static_sort_algorithm_exploration
- *	- added att_tier_campaign_sequence_number and ith_in_tier for sequence analysis
  */
 WITH
 /* specific list of test trees (for HOHA) */
 test_trees AS (
-	-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1...
-	SELECT 4704 AS id UNION
-	SELECT 4655 AS id UNION
-	SELECT 4500 AS id UNION		-- not reall part of this...
-	-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5...
-	SELECT 4705 AS id UNION
-	SELECT 4661 AS id UNION
-	SELECT 4590 AS id			-- not reall part of this...
+	SELECT *
+	FROM (VALUES
+		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1...
+		(4704),		-- C1 - HOHA - BST - No PTKW
+		(4655),		-- C1 - BST
+		-- (4500),	-- C1
+		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5...
+		(4705),
+		(4661),
+		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1...
+		(4708),
+		(4725)
+	) as t(id)
 ),
 /* ping tree name shortening from Adam */
 ping_tree_meta AS (
@@ -81,6 +82,40 @@ ping_tree_meta AS (
 		LOWER(npf.name) LIKE '%remarketing%' AS is_remarketing_tree
 	FROM name_processing_final npf
 ),
+/* construct a payrule timeline */
+prule_timeline AS (
+	WITH
+	prule AS (
+		SELECT
+			id,
+			campaign_id,
+			updated_at,
+			type_name,
+			rate,
+			rate_type,
+			COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
+			fund_rate,
+			fund_rate_type,
+			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at ASC) AS row_number
+		FROM
+			dois_prod_processed_parquet.campaign_payout_rule
+	)
+	SELECT
+		p1.id,
+		p1.campaign_id,
+		p1.type_name,
+		p1.rate,
+		p1.rate_type,
+		p1.has_fund_settings,
+		p1.fund_rate,
+		p1.fund_rate_type,
+		p1.updated_at AS dt_start,
+		p2.updated_at AS dt_end
+	FROM
+		prule p1
+		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number + 1)
+),
+
 app AS (
 	SELECT *
 	FROM (
@@ -95,6 +130,7 @@ app AS (
 			request_id,
 			data_client_click_id,
 			flags_min_price AS min_price,
+			flags_keywords,
 			data_client_reference_id,
 			data_client_reference_id_2,
 			data_client_reference_id_3,
@@ -122,10 +158,11 @@ app AS (
 				id
 			) AS original_application_id,
 
-			TRY(CAST(CAST(COALESCE(
+			CAST(COALESCE(
 			    flags_ping_tree_tiers_static_sort_algorithm_exploration,
-			    json_extract_scalar(flags_ping_tree_tiers, '$[0].static_sort_algorithm_exploration')
-			    ) AS boolean) AS integer)) AS flag_static_sort_algorithm_exploration,
+			    json_extract_scalar(flags_ping_tree_tiers, '$[0].static_sort_algorithm_exploration'),
+				'false'
+			    ) AS boolean) AS flag_static_sort_algorithm_exploration,
 			flags_dupes_last_1d,
 
 			ROW_NUMBER() OVER (partition BY id ORDER BY updated_at DESC) AS row_number
@@ -135,12 +172,12 @@ app AS (
 			(
 				(
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			/* Hybrid, Offer Hub */
@@ -174,12 +211,12 @@ tr_log AS (
 		(
 			(
 				creation_ts
-					>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+				NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+					>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 			)
 		)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
@@ -198,12 +235,12 @@ res AS (
 			(
 				(
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND request_id IN (SELECT request_id FROM app)
@@ -236,12 +273,12 @@ att AS (
 			(
 				(
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND application_id IN (SELECT id FROM app)
@@ -249,12 +286,15 @@ att AS (
 	WHERE row_number = 1
 ),
 cnv AS (
-	SELECT *
+	SELECT
+		c.*,
+		prule.type_name AS payrule
 	FROM (
 		SELECT
 			id,
 			campaign_id,
 			application_id,
+			campaign_payout_rule_id,
 			price + price_adjustment AS rev,
 			redirect_status,
 			evaluate_redirect,
@@ -269,17 +309,23 @@ cnv AS (
 			(
 				(
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND application_id IN (SELECT id FROM app)
-	) q
-	WHERE row_number = 1
+	) c
+		LEFT JOIN prule_timeline prule ON (
+			prule.id = c.campaign_payout_rule_id
+			AND prule.dt_start <= c.created_at
+			AND COALESCE(c.created_at < prule.dt_end, TRUE)
+		)
+	WHERE
+		c.row_number = 1
 ),
 disp AS (
 	SELECT *
@@ -294,12 +340,12 @@ disp AS (
 			(
 				(
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -30, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 11:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-01 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND conversion_id IN (SELECT id FROM cnv)
@@ -315,6 +361,7 @@ T1_meta AS (
 		tr_camp.name				AS EPCVIP_campaign,
 		tr_eng.name					AS EPCVIP_engagement,
 
+		flag_static_sort_algorithm_exploration,
 		CASE
 			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')		THEN 'HOH'
 			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')		THEN 'HOnly'
@@ -359,6 +406,8 @@ SELECT
 	  dim_ping_tree_t1.name		AS t1_ping_tree_name,
 	  dim_ping_tree_t1.ping_tree_name_short AS t1_ping_tree_name_short,
 	  dim_ping_tree_t1.pt_affiliate AS t1_pt_affiliate,
+	
+	(app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS test_group,
 	app.request_id,
 	app.data_client_click_id,
 	COALESCE(
@@ -371,17 +420,19 @@ SELECT
 			END
 	) AS eng_category,
 
+	app.flags_keywords,
 	app.min_price,
 	app.data_client_reference_id,	/* SCS aplicant uuid */
 	app.data_client_reference_id_2,	/* SCS AdChain id */
 	app.data_client_reference_id_3,	/* SCS campaign id */
-	app.flag_static_sort_algorithm_exploration,
+	app.flag_static_sort_algorithm_exploration		AS flag_static_sort_algorithm_exploration,
+	t1_meta.flag_static_sort_algorithm_exploration	AS t1_flag_static_sort_algorithm_exploration,
 	app.flags_dupes_last_1d,
 
 	res.response_time,
 
 
-	cnv.campaign_id             AS cnv_campaign_id,
+	cnv.campaign_id				AS cnv_campaign_id,
 	cnv.rev,
 	cnv.redirect_status			AS cnv_redirect_status,
 	cnv.evaluate_redirect		AS cnv_evaluate_redirect,
@@ -389,7 +440,12 @@ SELECT
 	cnv.funded_at				AS cnv_funded_at,
 	disp.funded,
 	cnv.boosted					AS cnv_boosted,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at DESC) AS boost_idx,
+	IF(cnv.row_number IS NULL,
+		NULL,
+		ROW_NUMBER() OVER(PARTITION BY app.id, cnv.row_number ORDER BY cnv.boosted DESC, cnv.created_at ASC)
+	) AS boost_idx,
+
+	cnv.payrule					AS cnv_payrule,
 
 	ROW_NUMBER() OVER (partition BY app.id ORDER BY att.created_at ASC, att.id ASC) AS ith_att,
 	ROW_NUMBER() OVER (partition BY app.id ORDER BY att.created_at DESC, att.id DESC) = 1 AS last_att,
@@ -436,5 +492,7 @@ FROM
 	LEFT JOIN dois_prod_curated_parquet.dim_integration						ON dim_integration.id = att.integration_id
 WHERE
 	app.data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
+	OR
+	app.ping_tree_id IN (SELECT id FROM test_trees)
 	OR
 	t1_meta.ping_tree_id IN (SELECT id FROM test_trees)
