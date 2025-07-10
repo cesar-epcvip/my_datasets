@@ -1,4 +1,4 @@
-/* POST client timeouts - v0.0.2 - 2025-06-30
+/* POST client timeouts - v0.0.3 - 2025-07-08
  * Cesar
  */
 
@@ -83,13 +83,13 @@ req AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			AND client_id = 1   -- EPCVIP
@@ -113,14 +113,14 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 					--AND request_id IN (SELECT id FROM req)
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -145,30 +145,62 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 					--AND request_id IN (SELECT id FROM req)
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-30 17:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 	) q
 	WHERE row_number = 1
 ),
+cnv AS (
+	SELECT
+		application_id,
+
+		SUM(price) + SUM(price_adjustment) AS revenue
+	FROM (
+		SELECT
+			application_id,
+			price,
+			price_adjustment,
+
+			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
+		FROM
+			dois_prod_processed_parquet.conversion
+		WHERE
+			(
+				(
+					NOW() > TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('hour', -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					--AND request_id IN (SELECT id FROM req)
+				) OR (
+					NOW() <= TIMESTAMP '2025-07-08 12:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+				)
+			)
+	) q
+	WHERE row_number = 1
+	GROUP BY 1
+),
 dat AS (
 	SELECT
-		-- app.id										AS app_id,
-		-- app.uuid										AS app_uuid,
+		app.id											AS app_id,
+		app.uuid										AS app_uuid,
 		app.affiliate_id,
 		app.ping_tree_id,
 		app.status_name									AS app_status,
 		TRY(CAST(app.flags_min_price AS DECIMAL(8,2)))	AS app_min_price,
 		
 		-- req.id										AS req_id,
-		date_trunc('hour', req.created_at)				AS req_dt,
+		-- date_trunc('hour', req.created_at)				AS req_dt,
+		from_unixtime(1800 * floor(to_unixtime(req.created_at) / 1800)) AS req_dt,		/* date_trunc, 30 minute */
 		req.server_hostname,
 		req.route_name,
 		TRY(CAST(req.timeout AS DECIMAL(8,2)))			AS req_timeout,
@@ -198,14 +230,20 @@ SELECT
 	dat.server_hostname,
 	dat.route_name,
 	dat.response_code,
-
+	dat.req_timeout,
+	(dat.response_time > dat.req_timeout)			AS timed_out,
 
 	COUNT(req_dt)									AS ct_requests,
-	AVG(dat.req_timeout)							AS avg_req_timeout,
-	AVG(dat.response_time)							AS avg_response_time
+	AVG(dat.response_time)							AS avg_response_time,
+	stddev_samp(dat.response_time)					AS sd_response_time,
+	MIN(dat.response_time)							AS min_response_time,
+	MAX(dat.response_time)							AS max_response_time,
+	SUM(cnv.revenue)								AS tot_revenue,
+	arbitrary(app_uuid)								AS app_uuid_sample
 FROM
 	dat
+	LEFT JOIN cnv	ON cnv.application_id = dat.app_id
 	LEFT JOIN ping_tree_meta							ON ping_tree_meta.id = dat.ping_tree_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	ON dim_affiliate.id = dat.affiliate_id
 GROUP BY
-	1,2,3,4,5,6,7,8,9,10,11,12,13,14
+	1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
