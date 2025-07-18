@@ -1,4 +1,4 @@
-/* HOH test dataset - v0.1.11 - 2025-07-02
+/* HOH test dataset - v0.1.13 - 2025-07-09
  *  Cesar
  */
 WITH
@@ -174,10 +174,10 @@ app AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			/* Hybrid, Offer Hub */
@@ -187,10 +187,10 @@ app AS (
 				data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
 				OR
 				/* Specified PTs */
-				ping_tree_id IN (SELECT id FROM test_trees) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific'
+				(ping_tree_id IN (SELECT id FROM test_trees) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific')
 				OR
 				/* all OH pts after specified date, later filtered to those with T1 pt in specified list */
-				ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE vertical_id = 23) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific'
+				(ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE vertical_id = 23) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific')
 			)
 	) q
 	WHERE row_number = 1
@@ -198,6 +198,7 @@ app AS (
 tr_log AS (
 	SELECT
 		router_log_id,
+		origin_log_id,	-- for t2, should point back to originating t1
 		engagement_id,
 		tier_number,
 
@@ -213,10 +214,10 @@ tr_log AS (
 				creation_ts
 					>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+				NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+					>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 			)
 		)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
@@ -237,13 +238,13 @@ res AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
-			-- AND request_id IN (SELECT request_id FROM app)
+			AND request_id IN (SELECT request_id FROM app)
 	) q
 	WHERE row_number = 1
 ),
@@ -275,13 +276,13 @@ att AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
-			-- AND application_id IN (SELECT id FROM app)
+			AND application_id IN (SELECT id FROM app)
 	) q
 	WHERE row_number = 1
 ),
@@ -311,10 +312,10 @@ cnv AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND application_id IN (SELECT id FROM app)
@@ -342,10 +343,10 @@ disp AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-07 15:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-16 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND conversion_id IN (SELECT id FROM cnv)
@@ -354,10 +355,14 @@ disp AS (
 ),
 T1_meta AS (
 	SELECT
+		app.router_log_id,
+		tr_log.origin_log_id,
 		uuid						AS DOIS_uuid,
 		data_client_reference_id	AS SCS_uuid,
 		ping_tree_id,
+		app.created_at,
 
+		tr_log.tier_number          AS engagement_tier,
 		tr_camp.name				AS EPCVIP_campaign,
 		tr_eng.name					AS EPCVIP_engagement,
 
@@ -368,6 +373,8 @@ T1_meta AS (
 			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')		THEN 'HOHA'
 			ELSE 'etc'
 			END						AS eng_category
+		
+		-- ROW_NUMBER() OVER(PARTITION BY data_client_reference_id ORDER BY app.created_at ASC) AS ith_SCS_uuid
 	FROM
 		app
 		JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
@@ -377,122 +384,139 @@ T1_meta AS (
 		tr_log.tier_number = 1
 )
 SELECT
-	app.original_application_id,
-	app.id,
-	app.uuid					AS dois_uuid,
-	app.router_log_id,
-	COALESCE(app.vertical_id, dim_ping_tree.vertical_id) AS vertical_id,
-	app.created_at,
-	app.status					AS app_status,
-	app.ping_tree_id,
-	  dim_ping_tree.name		AS ping_tree_name,
-	  dim_ping_tree.ping_tree_name_short,
-	  dim_ping_tree.pt_affiliate,
-	app.affiliate_id,
-	  dim_affiliate.name		AS affiliate,
-	  dim_affiliate.private		AS affiliate_private,
-	  dim_affiliate.public		AS affiliate_public,
-	  dim_affiliate.client_id,
-	tr_log.tier_number          AS engagement_tier,
-	concat(cast(tr_log.affiliate_id as varchar), '~', to_base(tr_log.router_log_id,16), '~', cast(tr_log.aquisition_id as varchar)) AS te_click_id,
-	tr_camp.name				AS EPCVIP_campaign,
-	tr_eng.name					AS EPCVIP_engagement,
+	*,
+	ROW_NUMBER() OVER (partition BY id ORDER BY att_created_at ASC, att_id ASC)					AS ith_att,
+	ROW_NUMBER() OVER (partition BY id ORDER BY att_created_at DESC, att_id DESC) = 1			AS last_att,
+	ROW_NUMBER() OVER (partition BY id, att_tier_id ORDER BY att_created_at ASC, att_id ASC)	AS ith_in_tier
+FROM (
+	SELECT
+		app.original_application_id,
+		app.id,
+		app.uuid					AS dois_uuid,
+		app.router_log_id,
+		tr_log.origin_log_id,
+		COALESCE(app.vertical_id, dim_ping_tree.vertical_id) AS vertical_id,
+		app.created_at,
+		app.status					AS app_status,
+		app.ping_tree_id,
+		dim_ping_tree.name			AS ping_tree_name,
+		dim_ping_tree.ping_tree_name_short,
+		dim_ping_tree.pt_affiliate,
+		app.affiliate_id,
+		dim_affiliate.name			AS affiliate,
+		dim_affiliate.private		AS affiliate_private,
+		dim_affiliate.public		AS affiliate_public,
+		dim_affiliate.client_id,
+		tr_log.tier_number          AS engagement_tier,
+		concat(cast(tr_log.affiliate_id as varchar), '~', to_base(tr_log.router_log_id,16), '~', cast(tr_log.aquisition_id as varchar)) AS te_click_id,
+		tr_camp.name				AS EPCVIP_campaign,
+		tr_eng.name					AS EPCVIP_engagement,
 
-	-- t1_meta.DOIS_uuid		AS t1_DOIS_uuid,
-	COALESCE(t1_meta.SCS_uuid, app.data_client_reference_id) AS t1_SCS_uuid,
-	t1_meta.EPCVIP_campaign		AS t1_EPCVIP_campaign,
-	t1_meta.EPCVIP_engagement	AS t1_EPCVIP_engagement,
-	t1_meta.ping_tree_id		AS t1_ping_tree_id,
-	  dim_ping_tree_t1.name		AS t1_ping_tree_name,
-	  dim_ping_tree_t1.ping_tree_name_short AS t1_ping_tree_name_short,
-	  dim_ping_tree_t1.pt_affiliate AS t1_pt_affiliate,
-	
-	(app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS test_group,
-	app.request_id,
-	app.data_client_click_id,
-	COALESCE(
-		t1_meta.eng_category,
-		CASE
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')		THEN 'HOH'
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')		THEN 'HOnly'
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')		THEN 'HOHA'
-			ELSE 'etc'
-			END
-	) AS eng_category,
+		-- t1_meta.DOIS_uuid		AS t1_DOIS_uuid,
+		COALESCE(t1_meta.engagement_tier, tr_log.tier_number)		AS t1_engagement_tier,
+		COALESCE(t1_meta.SCS_uuid, app.data_client_reference_id)	AS t1_SCS_uuid,
+		COALESCE(t1_meta.EPCVIP_campaign, tr_camp.name)				AS t1_EPCVIP_campaign,
+		COALESCE(t1_meta.EPCVIP_engagement, tr_eng.name)			AS t1_EPCVIP_engagement,
+		COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)			AS t1_ping_tree_id,
+		dim_ping_tree_t1.name										AS t1_ping_tree_name,
+		dim_ping_tree_t1.ping_tree_name_short						AS t1_ping_tree_name_short,
+		dim_ping_tree_t1.pt_affiliate								AS t1_pt_affiliate,
+		
+		(app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS test_group,
+		app.request_id,
+		app.data_client_click_id,
+		COALESCE(
+			t1_meta.eng_category,
+			CASE
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')		THEN 'HOH'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')		THEN 'HOnly'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')		THEN 'HOHA'
+				ELSE 'etc'
+				END
+		) AS eng_category,
 
-	app.flags_keywords,
-	app.min_price,
-	app.data_client_reference_id,	/* SCS aplicant uuid */
-	app.data_client_reference_id_2,	/* SCS AdChain id */
-	app.data_client_reference_id_3,	/* SCS campaign id */
-	app.flag_static_sort_algorithm_exploration		AS flag_static_sort_algorithm_exploration,
-	t1_meta.flag_static_sort_algorithm_exploration	AS t1_flag_static_sort_algorithm_exploration,
-	app.flags_dupes_last_1d,
+		app.flags_keywords,
+		app.min_price,
+		app.data_client_reference_id,	/* SCS aplicant uuid */
+		app.data_client_reference_id_2,	/* SCS AdChain id */
+		app.data_client_reference_id_3,	/* SCS campaign id */
+		app.flag_static_sort_algorithm_exploration		AS flag_static_sort_algorithm_exploration,
+		COALESCE(
+			t1_meta.flag_static_sort_algorithm_exploration,
+			app.flag_static_sort_algorithm_exploration
+		)	AS t1_flag_static_sort_algorithm_exploration,
+		app.flags_dupes_last_1d,
 
-	res.response_time,
-
-
-	cnv.campaign_id				AS cnv_campaign_id,
-	cnv.rev,
-	cnv.redirect_status			AS cnv_redirect_status,
-	cnv.evaluate_redirect		AS cnv_evaluate_redirect,
-	cnv.redirected_at			AS cnv_redirected_at,
-	cnv.funded_at				AS cnv_funded_at,
-	disp.funded,
-	cnv.boosted					AS cnv_boosted,
-	IF(cnv.row_number IS NULL,
-		NULL,
-		ROW_NUMBER() OVER(PARTITION BY app.id, cnv.row_number ORDER BY cnv.boosted DESC, cnv.created_at ASC)
-	) AS boost_idx,
-
-	cnv.payrule					AS cnv_payrule,
-
-	ROW_NUMBER() OVER (partition BY app.id ORDER BY att.created_at ASC, att.id ASC) AS ith_att,
-	ROW_NUMBER() OVER (partition BY app.id ORDER BY att.created_at DESC, att.id DESC) = 1 AS last_att,
-	ROW_NUMBER() OVER (partition BY app.id, att.tier_id ORDER BY att.created_at ASC, att.id ASC) AS ith_in_tier,
-	att.campaign_id = cnv.campaign_id AS att_is_conversion,
-
-	att.created_at				AS att_created_at,
-	  dim_tier.name				AS tier_name,
-	  dim_tier.threshold		AS tier_threshold,
-	att.partner_id				AS att_partner_id,
-	  dim_partner.name			AS att_partner_name,
-	att.campaign_id				AS att_campaign_id,
-	  dim_campaign.name			AS att_campaign_name,
-	  dim_integration.vertical_id AS att_campaign_vertical,
-	att.response_time			AS att_response_time,
-	att.error					AS att_error,
-	att.timeout					AS att_timeout,
-	att.duped					AS att_duped,
-	att.negotiated				AS att_negotiated,
-	att.approved				AS att_approved,
-	att.price					AS att_price,
-	att.tier_campaign_sequence_number AS att_tier_campaign_sequence_number
-FROM
-	app
-	LEFT JOIN res		ON res.request_id = app.request_id
-	LEFT JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
-	LEFT JOIN t1_meta	ON t1_meta.SCS_uuid = tr_log.t1_app_id
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate						ON dim_affiliate.id = app.affiliate_id
-
-	LEFT JOIN ping_tree_meta dim_ping_tree									ON dim_ping_tree.id = app.ping_tree_id
-	LEFT JOIN ping_tree_meta dim_ping_tree_t1								ON dim_ping_tree_t1.id = t1_meta.ping_tree_id
-	LEFT JOIN traffic_router_prod_processed_iceberg.campaign AS tr_camp		ON CAST(tr_camp.campaign_id AS varchar) = app.data_client_reference_id_3
-	LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng	ON tr_eng.engagement_id = tr_log.engagement_id
+		res.response_time,
 
 
-	/* Note everything before this gets duplicated by this join, so report needs to dedup */
-	LEFT JOIN att		ON att.application_id = app.id
-	LEFT JOIN cnv		ON cnv.application_id = app.id AND cnv.campaign_id = att.campaign_id
-	LEFT JOIN disp		ON disp.conversion_id = cnv.id
+		cnv.campaign_id				AS cnv_campaign_id,
+		cnv.rev,
+		cnv.redirect_status			AS cnv_redirect_status,
+		cnv.evaluate_redirect		AS cnv_evaluate_redirect,
+		cnv.redirected_at			AS cnv_redirected_at,
+		cnv.funded_at				AS cnv_funded_at,
+		disp.funded,
+		cnv.boosted					AS cnv_boosted,
+		IF(cnv.row_number IS NULL,
+			NULL,
+			ROW_NUMBER() OVER(PARTITION BY app.id, cnv.row_number ORDER BY cnv.boosted DESC, cnv.created_at ASC)
+		) AS boost_idx,
 
-	LEFT JOIN dois_prod_curated_parquet.dim_tier							ON dim_tier.id = att.tier_id
-	LEFT JOIN dois_prod_curated_parquet.dim_campaign						ON dim_campaign.id = att.campaign_id
-	LEFT JOIN dois_prod_curated_parquet.dim_partner							ON dim_partner.id = att.partner_id
-	LEFT JOIN dois_prod_curated_parquet.dim_integration						ON dim_integration.id = att.integration_id
+		cnv.payrule					AS cnv_payrule,
+
+		att.campaign_id = cnv.campaign_id AS att_is_conversion,
+
+		att.id						AS att_id,
+		att.created_at				AS att_created_at,
+		att.tier_id					AS att_tier_id,
+		dim_tier.name				AS tier_name,
+		dim_tier.threshold			AS tier_threshold,
+		att.partner_id				AS att_partner_id,
+		dim_partner.name			AS att_partner_name,
+		att.campaign_id				AS att_campaign_id,
+		dim_campaign.name			AS att_campaign_name,
+		dim_integration.vertical_id AS att_campaign_vertical,
+		att.response_time			AS att_response_time,
+		att.error					AS att_error,
+		att.timeout					AS att_timeout,
+		att.duped					AS att_duped,
+		att.negotiated				AS att_negotiated,
+		att.approved				AS att_approved,
+		att.price					AS att_price,
+		att.tier_campaign_sequence_number AS att_tier_campaign_sequence_number,
+
+		ROW_NUMBER() OVER (partition BY att.id ORDER BY t1_meta.created_at DESC) = 1 AS att_dedup
+	FROM
+		app
+		LEFT JOIN res		ON res.request_id = app.request_id
+		LEFT JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
+		LEFT JOIN t1_meta	ON t1_meta.SCS_uuid = tr_log.t1_app_id
+								AND t1_meta.created_at < app.created_at		-- t1 came before...
+								AND t1_meta.router_log_id = tr_log.origin_log_id	-- this should link back to the corresponding t1, might not even need the other 2
+		LEFT JOIN dois_prod_curated_parquet.dim_affiliate						ON dim_affiliate.id = app.affiliate_id
+
+		LEFT JOIN ping_tree_meta dim_ping_tree									ON dim_ping_tree.id = app.ping_tree_id
+		LEFT JOIN ping_tree_meta dim_ping_tree_t1								ON dim_ping_tree_t1.id = COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)
+		LEFT JOIN traffic_router_prod_processed_iceberg.campaign AS tr_camp		ON CAST(tr_camp.campaign_id AS varchar) = app.data_client_reference_id_3
+		LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng	ON tr_eng.engagement_id = tr_log.engagement_id
+
+
+		/* Note everything before this gets duplicated by this join, so report needs to dedup */
+		LEFT JOIN att		ON att.application_id = app.id
+		LEFT JOIN cnv		ON cnv.application_id = app.id AND cnv.campaign_id = att.campaign_id
+		LEFT JOIN disp		ON disp.conversion_id = cnv.id
+
+		LEFT JOIN dois_prod_curated_parquet.dim_tier							ON dim_tier.id = att.tier_id
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign						ON dim_campaign.id = att.campaign_id
+		LEFT JOIN dois_prod_curated_parquet.dim_partner							ON dim_partner.id = att.partner_id
+		LEFT JOIN dois_prod_curated_parquet.dim_integration						ON dim_integration.id = att.integration_id
+	WHERE
+		app.data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
+		OR
+		app.ping_tree_id IN (SELECT id FROM test_trees)
+		OR
+		t1_meta.ping_tree_id IN (SELECT id FROM test_trees)
+) q
 WHERE
-	app.data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
-	OR
-	app.ping_tree_id IN (SELECT id FROM test_trees)
-	OR
-	t1_meta.ping_tree_id IN (SELECT id FROM test_trees)
+	att_dedup = TRUE
