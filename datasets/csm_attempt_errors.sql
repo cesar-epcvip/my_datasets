@@ -1,5 +1,8 @@
+/* csm_attempt_errors - v1.0.1 - 2025-06-24
+*  Cesar
+*/
 WITH
-attempts AS (
+att AS (
 	SELECT *
 	FROM (
 		SELECT
@@ -8,6 +11,7 @@ attempts AS (
 			a.tracking_code_id,
 			a.campaign_id,
 
+			a.integration_id,
 			a.partner_id,
 
 			a.id,
@@ -25,16 +29,14 @@ attempts AS (
 		WHERE
 			(
 				(
-					/* small daterange for periodic incremental updates */
-					NOW() > TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('hour', -48, NOW())
 						AND NOW()
 				) OR (
-					/* large daterange for dataset creation */
-					NOW() <= TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					NOW() <= TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 						AND NOW()
 				)
 			)
@@ -42,13 +44,15 @@ attempts AS (
 	) q
 	WHERE q.row_number = 1
 ),
-applications AS (
+app AS (
 	SELECT *
 	FROM (
 		SELECT
 			id,
 			uuid,
 			data_client_application_lookup_context,
+			ping_tree_id,
+			vertical_id,
 			flags_min_price,
 			status_name,
 			data_email,
@@ -59,24 +63,22 @@ applications AS (
 		WHERE
 			(
 				(
-					/* small daterange for periodic incremental updates */
-					NOW() > TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('hour', -48, NOW())
 						AND NOW()
 				) OR (
-					/* large daterange for dataset creation */
-					NOW() <= TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					NOW() <= TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 						AND NOW()
 				)
 			)
-			AND id IN (SELECT DISTINCT application_id FROM attempts)
+			AND id IN (SELECT DISTINCT application_id FROM att)
 	) q
 	WHERE q.row_number = 1
 ),
-conversions AS (
+cnv AS (
 	SELECT *
 	FROM (
 		SELECT
@@ -98,20 +100,18 @@ conversions AS (
 		WHERE
 			(
 				(
-					/* small daterange for periodic incremental updates */
-					NOW() > TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('hour', -48, NOW())
 						AND NOW()
 				) OR (
-					/* large daterange for dataset creation */
-					NOW() <= TIMESTAMP '2024-08-23 15:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					NOW() <= TIMESTAMP '2025-06-24 18:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 						AND NOW()
 				)
 			)
-			AND application_id IN (SELECT DISTINCT application_id FROM attempts)
+			AND application_id IN (SELECT DISTINCT application_id FROM att)
 	) q
 	WHERE q.row_number = 1
 )
@@ -121,6 +121,9 @@ SELECT
 	DATE_FORMAT(att.created_at AT TIME ZONE 'US/Pacific', '%Y-%m-%d %H:%i:%s') AS attempt_date,
 	att.partner_id AS attempt_partner_id,
 	par_att.name AS attempt_partner,
+	app.ping_tree_id,
+	COALESCE(app.vertical_id, dim_ping_tree.vertical_id) AS app_vertical_id,
+	dim_integration.vertical_id AS att_vertical_id,
 
 	att.response_time,
 	app.data_client_application_lookup_context as Client_lookup_context,
@@ -171,9 +174,12 @@ SELECT
 	-- att.request_data,
 	att.response_data
 FROM
-	attempts att
-	LEFT JOIN applications app									ON (app.id = att.application_id)
-	LEFT JOIN conversions cnv									ON (cnv.application_id = att.application_id)
+	att
+	LEFT JOIN app	ON (app.id = att.application_id)
+	LEFT JOIN cnv	ON (cnv.application_id = att.application_id)
+
+	LEFT JOIN dois_prod_curated_parquet.dim_integration			ON (dim_integration.id = att.integration_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree			ON (dim_ping_tree.id = app.ping_tree_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate			ON (dim_affiliate.id = att.affiliate_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_client				ON (dim_client.id = dim_affiliate.client_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code		ON (dim_tracking_code.id = att.tracking_code_id)
