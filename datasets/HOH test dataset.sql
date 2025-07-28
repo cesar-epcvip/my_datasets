@@ -1,4 +1,4 @@
-/* HOH test dataset - v0.1.14 - 2025-07-17
+/* HOH test dataset - v0.1.15 - 2025-07-24
  *  Cesar
  */
 WITH
@@ -6,16 +6,15 @@ WITH
 test_trees AS (
 	SELECT *
 	FROM (VALUES
-		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1...
-		(4704),		-- C1 - HOHA - BST - No PTKW
-		(4655),		-- C1 - BST
-		-- (4500),	-- C1
-		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5...
-		(4705),
-		(4661),
-		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1...
-		(4708),
-		(4725)
+		-- HOHA,	Control
+		(4704),		(4655),		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1
+		(4705),		(4661),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5
+		(4708),		(4725),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
+		(4773),		(4779),		-- QuinStreet
+		(4771),		(4778),		-- QuinStreet 2
+		(4777),		(4769),		-- GLA
+		(4772),		(4658),		-- New Internal
+		(4770),		(4652)		-- Even
 	) as t(id)
 ),
 /* ping tree name shortening from Adam */
@@ -174,10 +173,10 @@ app AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			/* Hybrid, Offer Hub */
@@ -214,10 +213,10 @@ tr_log AS (
 				creation_ts
 					>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+				NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+					>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			)
 		)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
@@ -238,10 +237,10 @@ res AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND request_id IN (SELECT request_id FROM app)
@@ -279,10 +278,10 @@ att AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND application_id IN (SELECT id FROM app)
@@ -320,10 +319,10 @@ cnv AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND application_id IN (SELECT id FROM app)
@@ -351,10 +350,10 @@ disp AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND conversion_id IN (SELECT id FROM cnv)
