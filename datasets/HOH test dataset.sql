@@ -1,4 +1,4 @@
-/* HOH test dataset - v0.1.13 - 2025-07-09
+/* HOH test dataset - v0.1.14 - 2025-07-17
  *  Cesar
  */
 WITH
@@ -174,7 +174,7 @@ app AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
@@ -214,7 +214,7 @@ tr_log AS (
 				creation_ts
 					>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+				NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
 					>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
@@ -238,7 +238,7 @@ res AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
@@ -249,7 +249,9 @@ res AS (
 	WHERE row_number = 1
 ),
 att AS (
-	SELECT *
+	SELECT
+		a.*,
+		prule.type_name AS payrule
 	FROM (
 		SELECT
 			id,
@@ -258,6 +260,7 @@ att AS (
 			partner_id,
 			integration_id,
 			campaign_id,
+			campaign_payout_rule_id,
 			tier_id,
 			response_time,
 			error,
@@ -276,14 +279,19 @@ att AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			AND application_id IN (SELECT id FROM app)
-	) q
+	) a
+		LEFT JOIN prule_timeline prule ON (
+			prule.id = a.campaign_payout_rule_id
+			AND prule.dt_start <= a.created_at
+			AND COALESCE(a.created_at < prule.dt_end, TRUE)
+		)
 	WHERE row_number = 1
 ),
 cnv AS (
@@ -312,7 +320,7 @@ cnv AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
@@ -343,7 +351,7 @@ disp AS (
 					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-09 20:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-07-17 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= TIMESTAMP '2025-06-30 00:00:00.000 US/Pacific' AT TIME ZONE 'UTC'
@@ -464,6 +472,7 @@ FROM (
 		) AS boost_idx,
 
 		cnv.payrule					AS cnv_payrule,
+		att.payrule					AS att_payrule,
 
 		att.campaign_id = cnv.campaign_id AS att_is_conversion,
 
