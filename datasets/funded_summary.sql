@@ -1,4 +1,4 @@
-/* funded_summary - v0.11.6 - 2025-08-04
+/* funded_summary - v0.11.7 - 2025-08-05
 * Cesar
 */
 
@@ -53,11 +53,11 @@ tcb AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
@@ -69,7 +69,7 @@ tcb AS (
 cnv AS (
 	SELECT
 		q.*,
-		first_value(q.campaign_id) OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC) AS cpg_first_sold_to,
+		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC) AS cpg_first_sold_to,
 		COALESCE(tcb.original_campaign_id, q.campaign_id) AS original_campaign_id
 	FROM (
 		SELECT
@@ -103,11 +103,11 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
@@ -116,6 +116,30 @@ cnv AS (
 		LEFT JOIN tcb ON tcb.application_id = q.application_id AND tcb.campaign_id = q.campaign_id
 	WHERE row_number = 1
 ),
+/*
+tr_log AS (
+	SELECT
+		-- engagement_id,
+		-- aquisition_id,
+		router_log_id,
+		tier_number
+		-- affiliate_id,
+	FROM
+		traffic_router_prod_processed_iceberg.router_log
+	WHERE
+		(
+			(
+				NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
+				AND creation_ts
+					>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			) OR (
+				NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
+				AND creation_ts
+					>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+			)
+		)
+),
+*/
 disp AS (
 	SELECT *
 	FROM (
@@ -139,11 +163,11 @@ disp AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
@@ -167,6 +191,7 @@ app AS (
 			traffic_source_id,
 			affiliate_id,
 			tracking_code_id,
+			data_client_click_id,
 
 			cast(flags_min_price as decimal(8,2))				AS min_price,
 			site_id,
@@ -210,6 +235,7 @@ app AS (
 			data_vantage_score_rating,
 			data_thin_credit_file,
 
+			TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 			COALESCE(
 				array_min(
 					transform(
@@ -233,11 +259,11 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
@@ -260,11 +286,11 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 15:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
@@ -281,6 +307,8 @@ SELECT
 	app.id						AS app_id,
 	app.uuid					AS app_uuid,
 	app.original_application_id	AS app_id_original,
+	app.data_client_click_id	AS app_client_click_id,
+	app.router_log_id			AS app_router_log_id,
 	app.applicant_id,
 	app.traffic_source_id,
 	app.affiliate_id,
@@ -373,13 +401,16 @@ SELECT
 	cnv.status_name				AS cnv_status,
 	cnv.redirect_status_name	AS cnv_redirect_status,
 	cnv.boosted,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at ASC) AS boost_idx,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.created_at ASC, cnv.id ASC) AS ith_cnv,
+	COUNT(cnv.price) OVER(PARTITION BY app.id)												AS sold_n_times,
+	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at ASC)	AS boost_idx,
+	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.created_at ASC, cnv.id ASC)			AS ith_cnv,
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	dim_cpg_first.name			AS cnv_first_sold_cpg,
+	dim_cpg_first.partner_id	AS cnv_first_sold_partner_id,
+	dim_par_first.name			AS cnv_first_sold_partner,
 	cnv.original_campaign_id	AS cnv_original_campaign_id,	-- identifies top tier campaign for price reject cases/
 	dim_cpg_TT.name				AS cnv_original_campaign,
-	dim_cpg_TT.tier_threshold AS cnv_original_cpg_tier_threshold,
+	dim_cpg_TT.tier_threshold	AS cnv_original_cpg_tier_threshold,
 
 	disp.updated_at				AS disp_dt,
 	disp.status					AS disp_status,
@@ -393,15 +424,16 @@ FROM
 	LEFT JOIN app		ON (app.id = cnv.application_id)
 	LEFT JOIN disp		ON (disp.conversion_id = cnv.id)
 	LEFT JOIN res		ON (res.request_id = app.request_id)
-	LEFT JOIN prule_timeline prl							ON (prl.id = cnv.campaign_payout_rule_id
-																AND prl.dt_start <= cnv.created_at
-																AND COALESCE(cnv.created_at < prl.dt_end, TRUE))
-	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree		ON (dim_ping_tree.id = cnv.ping_tree_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_campaign		ON (dim_campaign.id = cnv.campaign_id)
+	LEFT JOIN prule_timeline prl									ON (prl.id = cnv.campaign_payout_rule_id
+																		AND prl.dt_start <= cnv.created_at
+																		AND COALESCE(cnv.created_at < prl.dt_end, TRUE))
+	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree				ON (dim_ping_tree.id = cnv.ping_tree_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_campaign				ON (dim_campaign.id = cnv.campaign_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_campaign dim_cpg_first	ON (dim_cpg_first.id = cnv.cpg_first_sold_to)
+	LEFT JOIN dois_prod_curated_parquet.dim_partner dim_par_first	ON (dim_par_first.id = dim_cpg_first.partner_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_campaign dim_cpg_TT		ON (dim_cpg_TT.id = cnv.original_campaign_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate		ON (dim_affiliate.id = app.affiliate_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code	ON (dim_tracking_code.id = app.tracking_code_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_integration		ON (dim_integration.id = dim_campaign.integration_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_partner			ON (dim_partner.id = dim_campaign.partner_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_site			ON (dim_site.id = app.site_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate				ON (dim_affiliate.id = app.affiliate_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code			ON (dim_tracking_code.id = app.tracking_code_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_integration				ON (dim_integration.id = dim_campaign.integration_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_partner					ON (dim_partner.id = dim_campaign.partner_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_site					ON (dim_site.id = app.site_id)
