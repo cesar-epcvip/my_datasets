@@ -1,6 +1,6 @@
-/* funded_summary - v0.11.4 - 2025-06-05
- * Cesar
- */
+/* funded_summary - v0.11.6 - 2025-08-04
+* Cesar
+*/
 
 WITH
 /* construct a payrule timeline */
@@ -9,6 +9,7 @@ prule AS (
 		id,
 		campaign_id,
 		updated_at,
+		created_at,
 		type_name,
 		rate,
 		rate_type,
@@ -29,40 +30,41 @@ prule_timeline AS (
 		p1.has_fund_settings,
 		p1.fund_rate,
 		p1.fund_rate_type,
-		p1.updated_at AS dt_start,
+		if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
 		p2.updated_at AS dt_end
 	FROM
 		prule p1
 		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
 tcb AS (
-    SELECT
-        application_id,
-        campaign_id,
-        ARBITRARY(COALESCE(original_campaign_id, campaign_id)) AS original_campaign_id -- there should only be one, but just in case...
-    FROM (
-        SELECT
-            application_id,
-            campaign_id,
-            original_application_id,
-            original_campaign_id,
-            ROW_NUMBER() OVER(PARTITION BY uuid ORDER BY updated_at DESC) AS row_number
-        FROM
-            dois_prod_processed_parquet.tier_campaign_buffer
-        WHERE
+	SELECT
+		application_id,
+		campaign_id,
+		ARBITRARY(COALESCE(original_campaign_id, campaign_id)) AS original_campaign_id -- there should only be one, but just in case...
+	FROM (
+		SELECT
+			application_id,
+			campaign_id,
+			original_application_id,
+			original_campaign_id,
+			ROW_NUMBER() OVER(PARTITION BY uuid ORDER BY updated_at DESC) AS row_number
+		FROM
+			dois_prod_processed_parquet.tier_campaign_buffer
+		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-05 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
-    ) q
-    WHERE row_number = 1
-    GROUP BY 1,2
+	) q
+	WHERE row_number = 1
+	GROUP BY 1,2
 ),
 cnv AS (
 	SELECT
@@ -101,12 +103,13 @@ cnv AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-05 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -136,12 +139,13 @@ disp AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-05 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -172,6 +176,8 @@ app AS (
 			data_fraud_detector_context_anura_source			AS anura_source,
 			data_fraud_detector_context_anura_score				AS anura_score,
 			data_fraud_detector_context_anura_flags_rule_sets	AS anura_flags_rule_sets,
+			flags_ping_tree_processor_version					AS pt_processor_version,
+			flags_ping_tree_processor_weight					AS pt_processor_weight,
 
 
 			/* demographics */
@@ -215,16 +221,25 @@ app AS (
 			) AS original_application_id,
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
-			dois_prod_processed_parquet.application_normalized
+			dois_prod_processed_parquet.application_normalized a
+			/*INNER JOIN (
+				SELECT DISTINCT date_trunc('hour', created_at) dt FROM cnv
+			) sieve ON (
+					a.year =	date_format(sieve.dt, '%Y') AND
+					a.month =	date_format(sieve.dt, '%m') AND
+					a.day =		date_format(sieve.dt, '%d') AND
+					a.hour =	date_format(sieve.dt, '%H')
+				)*/
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-05 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			AND id IN (SELECT application_id FROM cnv)
@@ -245,12 +260,13 @@ res AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					NOW() > TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-06-05 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-05 00:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= TIMESTAMP '2025-04-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 				)
 			)
 			AND request_id IN (SELECT request_id FROM app)
@@ -260,7 +276,7 @@ res AS (
 SELECT
 	app.created_at				AS app_dt,
 	app.status_name				AS app_status,
-	app.test				    AS test,
+	app.test					AS test,
 	cnv.test					AS cnv_test,
 	app.id						AS app_id,
 	app.uuid					AS app_uuid,
@@ -268,35 +284,37 @@ SELECT
 	app.applicant_id,
 	app.traffic_source_id,
 	app.affiliate_id,
-	  dim_affiliate.name		AS affiliate,
-	  dim_affiliate.public		AS aff_public,
-	  dim_affiliate.private		AS aff_private,
-	  dim_affiliate.client_id,
-	  dim_affiliate.tier		AS aff_tier_id, /* 1 = default, 2 = vip-20 */
+	dim_affiliate.name			AS affiliate,
+	dim_affiliate.public		AS aff_public,
+	dim_affiliate.private		AS aff_private,
+	dim_affiliate.client_id,
+	dim_affiliate.tier			AS aff_tier_id, /* 1 = default, 2 = vip-20 */
 	app.tracking_code_id,
-	  dim_tracking_code.public	AS trk_public,
-	  dim_tracking_code.private	AS trk_private,
+	dim_tracking_code.public	AS trk_public,
+	dim_tracking_code.private	AS trk_private,
 	app.min_price				AS app_min_price,
 	cnv.vertical_id				AS cnv_vertical_id,
 	dim_integration.vertical_id	AS cnv_cpg_vertical_id,
 	cnv.ping_tree_id,
-	  dim_ping_tree.name		AS ping_tree,
+	dim_ping_tree.name			AS ping_tree,
 	cnv.client_payout_rule_id,
 	cnv.campaign_payout_rule_id,
+	dim_site.domain				AS app_site_domain,
 	app.flags_dupes_last_7d,
 	app.has_anura,
 	app.anura_source,
 	app.anura_score,
 	app.anura_flags_rule_sets,
-	  dim_site.domain			AS app_site_domain,
+	app.pt_processor_version,
+	app.pt_processor_weight,
 	app.data_first_name,
 	app.data_last_name,
 	app.data_dob,
 	app.data_phone,
 	app.data_email,
 	app.data_state,
-	app.data_net_monthly_income AS data_NMI,
-	app.data_requested_loan_amount AS data_RLA,
+	app.data_net_monthly_income		AS data_NMI,
+	app.data_requested_loan_amount	AS data_RLA,
 	app.data_client_reference_id_3,
 	app.data_client_advertising_platform,
 	app.data_client_advertising_platform_click_id,
@@ -325,18 +343,20 @@ SELECT
 	cnv.funded_cutoff_at		AS cnv_funded_cutoff_at,
 	cnv.id						AS cnv_id,
 	cnv.application_id			AS cnv_application_id,
+	cnv.portfolio				AS cnv_portfolio,
+	cnv.store					AS cnv_store,
 	cnv.campaign_id				AS cnv_campaign_id,
-	  dim_partner.id			AS cnv_partner_id,
-	  dim_partner.name			AS cnv_partner,
+	dim_partner.id				AS cnv_partner_id,
+	dim_partner.name			AS cnv_partner,
 
-	  dim_integration.name		AS cnv_integration,
+	dim_integration.name		AS cnv_integration,
 
-	  dim_campaign.name			AS cnv_campaign,
-	  dim_campaign.negotiable	AS cnv_is_negotiable,
-	  dim_campaign.tier_threshold AS cpg_tier_threshold,
+	dim_campaign.name			AS cnv_campaign,
+	dim_campaign.negotiable		AS cnv_is_negotiable,
+	dim_campaign.tier_threshold AS cpg_tier_threshold,
 
-	  cnv.redirect_url,
-	  cnv.fallback_redirect_url,
+	cnv.redirect_url,
+	cnv.fallback_redirect_url,
 
 	prl.id						AS prl_id,
 	prl.type_name				AS prl_type_name,
@@ -353,12 +373,13 @@ SELECT
 	cnv.status_name				AS cnv_status,
 	cnv.redirect_status_name	AS cnv_redirect_status,
 	cnv.boosted,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at DESC) AS boost_idx,
+	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at ASC) AS boost_idx,
+	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.created_at ASC, cnv.id ASC) AS ith_cnv,
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
-	  dim_cpg_first.name		AS cnv_first_sold_cpg,
+	dim_cpg_first.name			AS cnv_first_sold_cpg,
 	cnv.original_campaign_id	AS cnv_original_campaign_id,	-- identifies top tier campaign for price reject cases/
-	  dim_cpg_TT.name			AS cnv_original_campaign,
-	  dim_cpg_TT.tier_threshold AS cnv_original_cpg_tier_threshold,
+	dim_cpg_TT.name				AS cnv_original_campaign,
+	dim_cpg_TT.tier_threshold AS cnv_original_cpg_tier_threshold,
 
 	disp.updated_at				AS disp_dt,
 	disp.status					AS disp_status,
