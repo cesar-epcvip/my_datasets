@@ -1,7 +1,7 @@
 /* marketplace - even
 *	Cesar
-*	v0.0.5
-*	2025-08-14
+*	v0.0.6
+*	2025-08-15
 */
 
 WITH
@@ -67,11 +67,11 @@ bid_ AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -121,6 +121,7 @@ app AS (
 			data_client_reference_id,
 			data_client_reference_id_3,
 			flags_min_price AS min_price,
+			-- TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
 			TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 			TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
 			COALESCE(
@@ -136,23 +137,28 @@ app AS (
 			) AS original_application_id,
 			data_phone,
 			data_email,
+
 			date(data_dob) AS data_dob,
 			data_state,
 			data_net_monthly_income,
 			data_requested_loan_amount,
-			data_bank_account_type,
-			data_credit_score,
+			TRY(from_base(data_bank_account_type, 10))	AS data_bank_account_type,
+			TRY(from_base(data_credit_score, 10))		AS data_credit_score,
+			data_home_owner,
+			TRY(from_base(data_income_type, 10))		AS data_income_type,
+			TRY(from_base(data_loan_reason, 10))		AS data_loan_reason,
+
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.application_normalized
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -176,11 +182,11 @@ req AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -204,11 +210,11 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -241,11 +247,11 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-14 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -259,6 +265,7 @@ dat AS (
 	SELECT
 		app.id							AS id,
 		app.uuid						AS uuid,
+		app.original_application_id		AS original_application_id,
 		app.request_id					AS request_id,
 		app.created_at					AS app_dt,
 		app.vertical_id					AS vertical_id,
@@ -267,17 +274,21 @@ dat AS (
 		app.ping_tree_id				AS ping_tree_id,
 		app.data_client_application_id	AS client_application_id,
 		app.data_client_reference_id	AS client_reference_id,
-		app.original_application_id		AS original_application_id,
 		app.min_price					AS min_price,
 		app.router_log_id				AS router_log_id,
 		app.data_phone					AS data_phone,
 		app.data_email					AS data_email,
+
 		TRY(date(app.data_dob))			AS data_dob,
 		app.data_state					AS data_state,
 		TRY(CAST(app.data_net_monthly_income AS DECIMAL(10,2)))			AS data_NMI,
 		TRY(CAST(app.data_requested_loan_amount AS DECIMAL(10,2)))		AS data_RLA,
 		app.data_bank_account_type		AS data_bank_account_type,
 		app.data_credit_score			AS data_credit_score,
+		app.data_home_owner = 'true'	AS data_home_owner,
+		app.data_income_type			AS data_income_type,
+		app.data_loan_reason			AS data_loan_reason,
+
 		json_extract_scalar(json_extract_scalar(req.payload, '$.applicant_data'), '$.x_clickid') AS x_clickid,
 
 		res.response_time				AS DOIS_response_time,
@@ -290,6 +301,7 @@ dat AS (
 		cnv.partner_id,
 		dim_partner.name				AS partner,
 		cnv.campaign_id,
+		dim_campaign.name				AS campaign,
 		cnv.boosted,
 		cnv.rev,
 		cnv.payout,
@@ -304,6 +316,7 @@ dat AS (
 		LEFT JOIN cnv ON cnv.application_id = app.id
 		LEFT JOIN dois_prod_curated_parquet.dim_integration								ON dim_integration.id = cnv.integration_id
 		LEFT JOIN dois_prod_curated_parquet.dim_partner									ON dim_partner.id = cnv.partner_id
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign								ON dim_campaign.id = cnv.campaign_id
 
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
@@ -327,7 +340,9 @@ mrg AS (
 		mkt.tr_campaign				mkt_tr_campaign,
 		mkt.cnv_vertical_id			mkt_cnv_vertical_id,
 		mkt.partner_id				mkt_partner_id,
+		mkt.partner					mkt_partner,
 		mkt.campaign_id				mkt_campaign_id,
+		mkt.campaign				mkt_campaign,
 		mkt.rev						mkt_revenue,
 		mkt.payout					mkt_payout,
 		mkt.redirect_status			mkt_redirect_status,
@@ -339,6 +354,9 @@ mrg AS (
 		mkt.data_RLA				mkt_data_RLA,
 		mkt.data_bank_account_type	mkt_data_bank_account_type,
 		mkt.data_credit_score		mkt_data_credit_score,
+		mkt.data_home_owner			mkt_data_home_owner,
+		mkt.data_income_type		mkt_data_income_type,
+		mkt.data_loan_reason		mkt_data_loan_reason,
 
 		hyb.id						hyb_id,
 		hyb.uuid					hyb_uuid,
@@ -358,6 +376,7 @@ mrg AS (
 		hyb.partner_id				hyb_partner_id,
 		hyb.partner					hyb_partner,
 		hyb.campaign_id				hyb_campaign_id,
+		hyb.campaign				hyb_campaign,
 		hyb.rev						hyb_revenue,
 		hyb.boosted					hyb_boosted,
 		hyb.payout					hyb_payout,
@@ -370,6 +389,9 @@ mrg AS (
 		hyb.data_RLA				hyb_data_RLA,
 		hyb.data_bank_account_type	hyb_data_bank_account_type,
 		hyb.data_credit_score		hyb_data_credit_score,
+		hyb.data_home_owner			hyb_data_home_owner,
+		hyb.data_income_type		hyb_data_income_type,
+		hyb.data_loan_reason		hyb_data_loan_reason,
 		-- cnv
 		hyb.cnv_dt					hyb_cnv_dt,
 		hyb.funded_at				hyb_funded_at
@@ -378,7 +400,7 @@ mrg AS (
 		LEFT JOIN dat hyb		ON hyb.x_clickid = mkt.uuid AND hyb.vertical_id = 10
 	WHERE
 		mkt.vertical_id = 20
-		AND mkt.campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE partner_id = 260 AND REGEXP_LIKE(name, '(?i)^Even'))
+		AND mkt.campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(name, '(?i)^Even'))
 )
 
 SELECT
@@ -389,13 +411,13 @@ SELECT
 	bid.offer_clicked				bid_offer_clicked,
 	bid.offer_rank					bid_offer_rank,
 	bid.bid_price_dollars			bid_price_dollars,
-	bid.request_date				bid_request_date,
 	bid.account_name				bid_account_name,
 	bid.sub_account_uuid			bid_sub_account_uuid,
 	bid.file_group					bid_file_group,
 	bid.partner_id					bid_partner_id,
 	bid.max_date					bid_max_date,
-	bid.created_at					bid_dt,
+	bid.created_at					bid_record_dt,
+	bid.request_date				bid_request_dt,
 
 	dim_affiliate_mkt.name			mkt_affiliate,
 	dim_affiliate_mkt.client_id		mkt_client_id,
@@ -408,6 +430,5 @@ SELECT
 FROM
 	mrg
 	FULL OUTER JOIN bid	ON bid.uuid = mrg.mkt_client_application_id
-						-- 	OR private tracking id = bid.sub_account_uuid
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_mkt			ON dim_affiliate_mkt.id = mkt_affiliate_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_hyb			ON dim_affiliate_hyb.id = hyb_affiliate_id
