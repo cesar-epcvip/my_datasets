@@ -1,7 +1,7 @@
 /* marketplace - even
 *	Cesar
-*	v0.0.6
-*	2025-08-15
+*	v0.0.7
+*	2025-08-19
 */
 
 WITH
@@ -67,11 +67,11 @@ bid_ AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -111,9 +111,10 @@ app AS (
 		SELECT
 			id,
 			uuid,
+			status,
 			request_id,
 			created_at,
-			vertical_id,
+			COALESCE(vertical_id, (SELECT pt.vertical_id FROM dois_prod_curated_parquet.dim_ping_tree pt WHERE pt.id = ping_tree_id)) AS vertical_id,
 			affiliate_id,
 			tracking_code_id,
 			ping_tree_id,
@@ -154,19 +155,20 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
-			AND vertical_id IN (10, 20)
 	) q
-	WHERE row_number = 1
+	WHERE
+		row_number = 1
+		AND ping_tree_id IN (10, 20)
 ),
 req AS (
 	SELECT *
@@ -182,11 +184,11 @@ req AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -210,11 +212,11 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -247,11 +249,11 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-15 18:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-08-19 16:40:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -265,6 +267,7 @@ dat AS (
 	SELECT
 		app.id							AS id,
 		app.uuid						AS uuid,
+		app.status						AS app_status,
 		app.original_application_id		AS original_application_id,
 		app.request_id					AS request_id,
 		app.created_at					AS app_dt,
@@ -272,6 +275,7 @@ dat AS (
 		app.affiliate_id				AS affiliate_id,
 		app.tracking_code_id			AS tracking_code_id,
 		app.ping_tree_id				AS ping_tree_id,
+		  dim_ping_tree.name			AS ping_tree,
 		app.data_client_application_id	AS client_application_id,
 		app.data_client_reference_id	AS client_reference_id,
 		app.min_price					AS min_price,
@@ -297,11 +301,11 @@ dat AS (
 		tr_eng.name						AS tr_engagement,
 		tr_camp.name					AS tr_campaign,
 
-		dim_integration.vertical_id		AS cnv_vertical_id,
 		cnv.partner_id,
-		dim_partner.name				AS partner,
+		  dim_partner.name				AS partner,
 		cnv.campaign_id,
-		dim_campaign.name				AS campaign,
+		  dim_campaign.name				AS campaign,
+		  dim_integration.vertical_id	AS cnv_vertical_id,
 		cnv.boosted,
 		cnv.rev,
 		cnv.payout,
@@ -317,6 +321,7 @@ dat AS (
 		LEFT JOIN dois_prod_curated_parquet.dim_integration								ON dim_integration.id = cnv.integration_id
 		LEFT JOIN dois_prod_curated_parquet.dim_partner									ON dim_partner.id = cnv.partner_id
 		LEFT JOIN dois_prod_curated_parquet.dim_campaign								ON dim_campaign.id = cnv.campaign_id
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree								ON dim_ping_tree.id = app.ping_tree_id
 
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
@@ -326,12 +331,14 @@ mrg AS (
 	SELECT
 		mkt.id						mkt_id,
 		mkt.uuid					mkt_uuid,
+		mkt.app_status				mkt_app_status,
 		mkt.request_id				mkt_request_id,
 		mkt.app_dt					mkt_app_dt,
 		mkt.vertical_id				mkt_vertical_id,
 		mkt.affiliate_id			mkt_affiliate_id,
 		mkt.tracking_code_id		mkt_tracking_code_id,
 		mkt.ping_tree_id			mkt_ping_tree_id,
+		mkt.ping_tree				mkt_ping_tree,
 		mkt.client_application_id	mkt_client_application_id,
 		mkt.client_reference_id		mkt_client_reference_id,
 		mkt.DOIS_response_time		mkt_DOIS_response_time,
@@ -360,12 +367,14 @@ mrg AS (
 
 		hyb.id						hyb_id,
 		hyb.uuid					hyb_uuid,
+		hyb.app_status				hyb_app_status,
 		hyb.request_id				hyb_request_id,
 		hyb.app_dt					hyb_app_dt,
 		hyb.vertical_id				hyb_vertical_id,
 		hyb.affiliate_id			hyb_affiliate_id,
 		hyb.tracking_code_id		hyb_tracking_code_id,
 		hyb.ping_tree_id			hyb_ping_tree_id,
+		hyb.ping_tree				hyb_ping_tree,
 		hyb.client_application_id	hyb_client_application_id,
 		hyb.client_reference_id		hyb_client_reference_id,
 		hyb.DOIS_response_time		hyb_DOIS_response_time,
@@ -382,6 +391,7 @@ mrg AS (
 		hyb.payout					hyb_payout,
 		hyb.redirect_status			hyb_redirect_status,
 		hyb.payrule					hyb_payrule,
+		hyb.min_price				hyb_min_price,
 		-- demo
 		hyb.data_dob				hyb_data_dob,
 		hyb.data_state				hyb_data_state,
@@ -400,7 +410,11 @@ mrg AS (
 		LEFT JOIN dat hyb		ON hyb.x_clickid = mkt.uuid AND hyb.vertical_id = 10
 	WHERE
 		mkt.vertical_id = 20
-		AND mkt.campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(name, '(?i)^Even'))
+		AND mkt.ping_tree_id IN (
+			SELECT id
+			FROM dois_prod_curated_parquet.dim_ping_tree
+			WHERE vertical_id = 20 AND REGEXP_LIKE(name, '(?i)(( |-)Even)')
+		)
 )
 
 SELECT
@@ -424,11 +438,9 @@ SELECT
 	dim_affiliate_hyb.name			hyb_affiliate,
 	dim_affiliate_hyb.client_id		hyb_client_id,
 
-	mrg.*,
-
-	ROW_NUMBER() OVER(PARTITION BY bid.uuid, mrg.mkt_uuid, mrg.hyb_uuid, mrg.hyb_boosted) AS dup_finder
+	mrg.*
 FROM
 	mrg
-	FULL OUTER JOIN bid	ON bid.uuid = mrg.mkt_client_application_id
+	LEFT JOIN bid	ON bid.uuid = mrg.mkt_client_application_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_mkt			ON dim_affiliate_mkt.id = mkt_affiliate_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_hyb			ON dim_affiliate_hyb.id = hyb_affiliate_id
