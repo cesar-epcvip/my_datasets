@@ -1,4 +1,4 @@
-/* HOH test dataset - v0.1.15 - 2025-07-24
+/* HOH test dataset - v0.1.16 - 2025-07-28
  *  Cesar
  */
 WITH
@@ -9,77 +9,14 @@ test_trees AS (
 		-- HOHA,	Control
 		(4704),		(4655),		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1
 		(4705),		(4661),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5
-		(4708),		(4725),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
+		(4725),		(4708),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
 		(4773),		(4779),		-- QuinStreet
 		(4771),		(4778),		-- QuinStreet 2
-		(4777),		(4769),		-- GLA
-		(4772),		(4658),		-- New Internal
-		(4770),		(4652)		-- Even
+		(4769),		(4777),		-- GLA
+		(4772),		(4552),		-- New Internal
+		(4770),		(4652),		-- Even
+		(4789),		(4793)		-- Leadsta
 	) as t(id)
-),
-/* ping tree name shortening from Adam */
-ping_tree_meta AS (
-		WITH
-	name_processing AS (
-		-- Step 1: Standardize all dashes with spaces
-		SELECT 
-			dt.*,
-			REGEXP_REPLACE(dt.name, '\\s*-+\\s*', ' - ') as standardized_name
-		FROM dois_prod_curated_parquet.dim_ping_tree dt
-	),
-	name_processing_2 AS (
-		-- Step 2: Clean up multiple spaces
-		SELECT 
-			*,
-			REGEXP_REPLACE(standardized_name, '\\s+', ' ') as cleaned_name
-		FROM name_processing
-	),
-	name_processing_3 AS (
-		-- Step 3: Remove prefixes with standard pattern
-		SELECT 
-			*,
-			REGEXP_REPLACE(
-				cleaned_name,
-				'^(?:Affiliate|Internal)'
-				|| '(?: - (?:Regular|Special|Default))?'
-				|| '(?: - (?:Hybrid Loans|Offer Hub|Marketplace(?! Shortform)|POST|WEB))?'
-				|| '(?: - (?:POST|WEB))?'
-				|| ' - ',
-				''
-			) as name_without_prefix
-		FROM name_processing_2
-	),
-	name_processing_final AS (
-		-- Step 4: Final cleanup of any remaining leading/trailing spaces or dashes
-		SELECT 
-			*,
-			TRIM(REGEXP_REPLACE(name_without_prefix, '^[\\s-]+|[\\s-]+$', '')) as final_name
-		FROM name_processing_3
-	)
-	
-	SELECT
-		npf.*,
-		-- Use the processed name from our step-by-step CTEs
-		COALESCE(
-			NULLIF(npf.final_name, ''),
-			npf.name
-		) AS ping_tree_name_short,
-		-- Extract affiliate information from standardized name format
-		CASE
-			WHEN npf.standardized_name LIKE 'Affiliate%'
-				AND REGEXP_COUNT(npf.standardized_name, '-') >= 4
-			THEN TRIM(
-				SPLIT_PART(
-					npf.standardized_name,
-					'-',
-					5
-				)
-			)
-			ELSE ''
-		END AS pt_affiliate,
-		-- Flag remarketing trees
-		LOWER(npf.name) LIKE '%remarketing%' AS is_remarketing_tree
-	FROM name_processing_final npf
 ),
 /* construct a payrule timeline */
 prule_timeline AS (
@@ -133,18 +70,7 @@ app AS (
 			data_client_reference_id,
 			data_client_reference_id_2,
 			data_client_reference_id_3,
-			from_base(
-				split_part(
-					split_part(
-						data_client_click_id,
-						'~',
-						cardinality(split(data_client_click_id, '~')) - 1
-					),
-					'~',
-					1
-				),
-				16
-			) AS router_log_id,
+			TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 			COALESCE(
 				/* lambda function gets the smallest id from the list of previous applications */
 				array_min(
@@ -170,21 +96,24 @@ app AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			/* Hybrid, Offer Hub */
 			-- AND vertical_id IN (10, 23)
 			AND (
-				/* Test only includes cases where the engagement is named HOH */
+				/* Test only includes cases where the engagement is named HOH
 				data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
-				OR
+				OR */
 				/* Specified PTs */
 				(ping_tree_id IN (SELECT id FROM test_trees) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific')
 				OR
@@ -202,21 +131,25 @@ tr_log AS (
 		tier_number,
 
 		affiliate_id,
-		aquisition_id,
+		aquisition_id
+		-- concat(cast(tr_log.affiliate_id as varchar), '~', to_base(tr_log.router_log_id,16), '~', cast(tr_log.aquisition_id as varchar)) AS click_id
 
-		TRY(json_extract_scalar(passthru_data, '$.xi_appid')) AS t1_app_id
+		-- TRY(json_extract_scalar(passthru_data, '$.xi_appid')) AS t1_app_id
 	FROM
 		traffic_router_prod_processed_iceberg.router_log
 	WHERE
 		(
 			(
-				creation_ts
-					>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+				AND creation_ts
+					>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+				NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			)
 		)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
@@ -234,13 +167,16 @@ res AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND request_id IN (SELECT request_id FROM app)
@@ -275,16 +211,19 @@ att AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
-			AND application_id IN (SELECT id FROM app)
+			-- AND application_id IN (SELECT id FROM app)
 	) a
 		LEFT JOIN prule_timeline prule ON (
 			prule.id = a.campaign_payout_rule_id
@@ -316,13 +255,14 @@ cnv AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				) OR (
+					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND application_id IN (SELECT id FROM app)
@@ -347,13 +287,14 @@ disp AS (
 		WHERE
 			(
 				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -175, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-07-25 17:00:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			-- AND conversion_id IN (SELECT id FROM cnv)
@@ -407,15 +348,15 @@ FROM (
 		app.status					AS app_status,
 		app.ping_tree_id,
 		dim_ping_tree.name			AS ping_tree_name,
-		dim_ping_tree.ping_tree_name_short,
-		dim_ping_tree.pt_affiliate,
+		-- dim_ping_tree.ping_tree_name_short,
+		-- dim_ping_tree.pt_affiliate,
 		app.affiliate_id,
 		dim_affiliate.name			AS affiliate,
 		dim_affiliate.private		AS affiliate_private,
 		dim_affiliate.public		AS affiliate_public,
 		dim_affiliate.client_id,
 		tr_log.tier_number          AS engagement_tier,
-		concat(cast(tr_log.affiliate_id as varchar), '~', to_base(tr_log.router_log_id,16), '~', cast(tr_log.aquisition_id as varchar)) AS te_click_id,
+		-- concat(cast(tr_log.affiliate_id as varchar), '~', to_base(tr_log.router_log_id,16), '~', cast(tr_log.aquisition_id as varchar)) AS te_click_id,
 		tr_camp.name				AS EPCVIP_campaign,
 		tr_eng.name					AS EPCVIP_engagement,
 
@@ -426,8 +367,8 @@ FROM (
 		COALESCE(t1_meta.EPCVIP_engagement, tr_eng.name)			AS t1_EPCVIP_engagement,
 		COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)			AS t1_ping_tree_id,
 		dim_ping_tree_t1.name										AS t1_ping_tree_name,
-		dim_ping_tree_t1.ping_tree_name_short						AS t1_ping_tree_name_short,
-		dim_ping_tree_t1.pt_affiliate								AS t1_pt_affiliate,
+		-- dim_ping_tree_t1.ping_tree_name_short						AS t1_ping_tree_name_short,
+		-- dim_ping_tree_t1.pt_affiliate								AS t1_pt_affiliate,
 		
 		(app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS test_group,
 		app.request_id,
@@ -499,13 +440,13 @@ FROM (
 		app
 		LEFT JOIN res		ON res.request_id = app.request_id
 		LEFT JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
-		LEFT JOIN t1_meta	ON t1_meta.SCS_uuid = tr_log.t1_app_id
-								AND t1_meta.created_at < app.created_at		-- t1 came before...
+		LEFT JOIN t1_meta	ON t1_meta.created_at < app.created_at		-- t1 came before...
+							--	AND t1_meta.SCS_uuid = tr_log.t1_app_id
 								AND t1_meta.router_log_id = tr_log.origin_log_id	-- this should link back to the corresponding t1, might not even need the other 2
 		LEFT JOIN dois_prod_curated_parquet.dim_affiliate						ON dim_affiliate.id = app.affiliate_id
 
-		LEFT JOIN ping_tree_meta dim_ping_tree									ON dim_ping_tree.id = app.ping_tree_id
-		LEFT JOIN ping_tree_meta dim_ping_tree_t1								ON dim_ping_tree_t1.id = COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree						ON dim_ping_tree.id = app.ping_tree_id
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree dim_ping_tree_t1		ON dim_ping_tree_t1.id = COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)
 		LEFT JOIN traffic_router_prod_processed_iceberg.campaign AS tr_camp		ON CAST(tr_camp.campaign_id AS varchar) = app.data_client_reference_id_3
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng	ON tr_eng.engagement_id = tr_log.engagement_id
 
