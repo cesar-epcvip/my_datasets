@@ -1,6 +1,6 @@
 /* Optimization - Even
 *	Cesar
-*	v0.0.0
+*	v0.0.1
 *	2025-09-22
 */
 
@@ -11,6 +11,7 @@ prule_timeline AS (
 		SELECT
 			id,
 			campaign_id,
+			created_at,
 			updated_at,
 			type_name,
 			rate,
@@ -31,30 +32,30 @@ prule_timeline AS (
 		p1.has_fund_settings,
 		p1.fund_rate,
 		p1.fund_rate_type,
-		p1.updated_at AS dt_start,
+		if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
 		p2.updated_at AS dt_end
 	FROM
 		prule p1
-		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number + 1)
+		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
-
 dispo_ AS (
+	/* get disposition data */
 	SELECT
 		TRY(CAST(
 					with_timezone(
-						CAST(json_extract_scalar(data, '$["Attributed Date"]') AS timestamp),
-						COALESCE(json_extract_scalar(file_meta_data, '$.time_zone_data'), 'UTC')	-- falling back to UTC where data_tz is unknown
+						CAST(COALESCE(data_attributed_date, data_request_date) AS timestamp),
+						COALESCE(file_meta_data_timezone_data, 'UTC')	-- falling back to UTC where data_tz is unknown
 					) AT TIME ZONE 'UTC' AS TIMESTAMP
-				))	AS partner_date,
-		json_extract_scalar(data, '$["leadid"]') AS uuid,
-		NULLIF(json_extract_scalar(data, '$["Demand Sub Account Name associated with a Payout"]'), '') AS demand_sub_account_name_associated_with_a_payout,
-		CAST(json_extract_scalar(data, '$["Clicks"]') AS int) AS clicks,
-		TRY(CAST(regexp_extract(json_extract_scalar(data, '$["Total Payout"]'), '\$([0-9.]+)', 1) AS DECIMAL(12,2))) AS total_payout,
-		ROW_NUMBER() OVER (PARTITION BY hash ORDER BY max_date DESC, created_at DESC) AS row_number
+				))																			AS partner_date,
+		COALESCE(data_lead_uuid, data_leadid)												AS uuid,
+		data_demand_sub_account_name_associated_with_a_payout								AS demand_sub_account_name_associated_with_a_payout,
+		from_base(data_clicks, 10)															AS clicks,
+		CAST(regexp_extract(data_total_payout, '([0-9]+(\.[0-9]+)?)', 1) AS decimal(12,4))	AS total_payout,
+		ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
 	FROM
-		dois_prod_raw.partner_disposition_reports
+		dois_prod_processed_disposition_reports_parquet.even_financial
 	WHERE
-		date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+		date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
 					>= date_add('day', -2, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		AND REGEXP_LIKE(file_name, '2LM_SubID')
 		AND partner_id = 28
@@ -79,8 +80,8 @@ dispo AS (
 	) q
 	WHERE row_number = 1
 ),
-
 grouped_partner AS (
+	/*  */
 	SELECT
 		uuid,
 		ARRAY_AGG(DISTINCT demand_sub_account_name_associated_with_a_payout) AS demand_sub_account_name_associated_with_a_payout,
@@ -164,7 +165,7 @@ decline_epi_df AS (
 	SELECT
 		affiliate_id,
 		affiliate_campaign_id,
-		CAST(date_full AS DATE)		AS date,
+		date(date_full)				AS date,
 		campaign_name					AS epcvip_campaign_name,
 		SUM(decline_impressions)		AS decline_impressions,
 		SUM(t2_t3_t11_t130_rev)		AS t2_t3_t11_t130_rev,
@@ -176,25 +177,110 @@ decline_epi_df AS (
 campaign_name_mapping AS (
 	SELECT affiliate_id, affiliate_campaign_id, epcvip_campaign_name FROM decline_epi_df GROUP BY 1,2,3
 ),
-dois_raw AS (
+cnv AS (
+	SELECT *
+	FROM (
+		SELECT
+			created_at,
+			funded_at,
+			application_id,
+			partner_id,
+			campaign_id,
+			integration_id,
+			campaign_payout_rule_id,
+			price,
+			price_adjustment,
+			payout,
+			boosted,
+			response_time,
+			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
+		FROM
+			dois_prod_processed_parquet.conversion_funded
+		WHERE
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN (SELECT MIN(partner_date) FROM dispo) AT TIME ZONE 'UTC'
+							AND (SELECT MAX(partner_date) FROM dispo) AT TIME ZONE 'UTC'
+			AND partner_id IN (28)
+			AND campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(dim_campaign.name, 'Fiona'))
+	) q
+	WHERE row_number = 1
+),
+app AS (
+	SELECT *
+	FROM (
+		SELECT
+			created_at,
+			id,
+			uuid,
+			affiliate_id,
+			tracking_code_id,
+			site_id,
+			data_state,
+			flags_min_price,
+			data_client_affiliate_campaign_id	AS affiliate_campaign_id,
+			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
+		FROM
+			dois_prod_processed_parquet.application_normalized a
+			INNER JOIN (
+		                SELECT DISTINCT date_trunc('hour', created_at) dt FROM cnv
+		            ) sieve ON (
+		                    a.year =    date_format(sieve.dt, '%Y') AND
+		                    a.month =   date_format(sieve.dt, '%m') AND
+		                    a.day =     date_format(sieve.dt, '%d') AND
+		                    a.hour =    date_format(sieve.dt, '%H')
+		                )
+		WHERE
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN (SELECT MIN(partner_date) FROM dispo) AT TIME ZONE 'UTC'
+							AND (SELECT MAX(partner_date) FROM dispo) AT TIME ZONE 'UTC'
+	) q
+	WHERE row_number = 1
+),
+dois AS (
 	SELECT
-		CAST(dat.timezone_created_at AT TIME ZONE 'US/Pacific' AS DATE) AS created_at_pst,
-		DATE(dat.timezone_created_at)	AS created_at_utc,
-		DATE(dat.date)					AS conversion_date,
-		date_format(dat.date, '%b')	AS month,
-		dat.application_uuid,
-		dat.affiliate_id,
-		dat.application_state,
-		split_part(split_part(dim_campaign.name, '$', 2), ' ', 1) AS min_price,
-		CAST(dat.date AS DATE)			AS date,
-		from_base(dat.affiliate_private_id, 10)	AS private_affiliate_id,
-		CAST(COALESCE(CAST(dat.application_client_affiliate_campaign_id AS INTEGER),0) AS VARCHAR) AS ac_id,
-		dat.partner_id,
-		dat.campaign_id,
-		dat.conversion_response_time	AS response_time,
+		app.created_at						AS app_dt,
+		cnv.created_at						AS cnv_dt,
+		cnv.funded_at						AS fnd_dt,
+		app.id								AS app_id,
+		app.uuid							AS app_uuid,
+		app.affiliate_id,
+		app.site_id,
+		app.data_state,
+		app.flags_min_price,
+		app.affiliate_campaign_id,
+		cnv.partner_id,
+		cnv.campaign_id,
+		cnv.integration_id,
+		cnv.campaign_payout_rule_id,
+		cnv.boosted						AS cnv_boosted,
+		cnv.response_time					AS cnv_response_time,
+		cnv.price + cnv.price_adjustment	AS cnv_rev,
+		cnv.payout							AS cnv_payout
+	FROM
+		cnv
+		LEFT JOIN app ON app.id = cnv.application_id
+),
+dat AS (
+	SELECT
+		dois.app_dt,
+		dois.cnv_dt,
+		dois.fnd_dt,
+		dois.app_id,
+		dois.app_uuid,
+		dois.data_state,
+		dois.flags_min_price			AS min_price,
+		dois.affiliate_id,
+		  dim_affiliate.private		AS aff_private,
+		  dim_affiliate.name			AS affiliate_name,
+		  dim_affiliate.tier_name		AS affiliate_tier,
+		dois.affiliate_campaign_id,
+		dois.partner_id,
+		dois.campaign_id,
+		dois.cnv_boosted,
+		dois.cnv_response_time,
+		dois.cnv_rev,
+		dois.cnv_payout,
 		dim_campaign.name				AS campaign_name,
-		dim_affiliate.name				AS affiliate_name,
-		dim_affiliate.tier_name		AS affiliate_tier,
 		dim_partner.name				AS partner_name,
 		dim_site.url					AS site_url,
 		dim_site.domain				AS site_domain,
@@ -208,58 +294,56 @@ dois_raw AS (
 		e.t2_t3_t11_t130_rev,
 		e.t2_t3_t130_rev
 	FROM
-		dois_prod_innovation_parquet.report_partner_conversion dat
-		LEFT JOIN dois_prod_curated_parquet.dim_campaign		ON(dim_campaign.id = dat.campaign_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_affiliate		ON(dim_affiliate.id = dat.affiliate_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_partner		ON(dim_partner.id = dat.partner_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_site			ON(dim_site.id = dat.site_id)
+		dois
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign	ON(dim_campaign.id = dois.campaign_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_affiliate	ON(dim_affiliate.id = dois.affiliate_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_partner	ON(dim_partner.id = dois.partner_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_site		ON(dim_site.id = dois.site_id)
 		LEFT JOIN prule_timeline prule ON (
-												prule.id = dat.campaign_payout_rule_id
-												AND prule.dt_start <= dat.timezone_created_at
-												AND COALESCE(dat.timezone_created_at < prule.dt_end, TRUE)
+					prule.id = dois.campaign_payout_rule_id
+					AND dois.cnv_dt >= prule.dt_start
+					AND COALESCE(dois.cnv_dt < prule.dt_end, TRUE)
 				)
-		LEFT JOIN grouped_partner gp		ON dat.application_uuid = gp.uuid
-		LEFT JOIN campaign_name_mapping m	ON m.affiliate_id =				from_base(dat.affiliate_private_id, 10)
-													AND m.affiliate_campaign_id =	from_base(dat.application_client_affiliate_campaign_id, 10)
-		LEFT JOIN decline_epi_df e			ON e.affiliate_id =				from_base(dat.affiliate_private_id, 10)
-													AND e.affiliate_campaign_id =	from_base(dat.application_client_affiliate_campaign_id, 10)
-													AND e.date =					dat.date
-	WHERE
-		timezone = 'UTC'
-		AND dat.date BETWEEN (SELECT MIN(partner_date) FROM dispo) AND (SELECT MAX(partner_date) FROM dispo)
-		AND dat.partner_id in (28)
-		AND REGEXP_LIKE(dim_campaign.name, 'Fiona')
+		LEFT JOIN grouped_partner gp		ON dois.app_uuid =				gp.uuid
+		LEFT JOIN campaign_name_mapping m	ON m.affiliate_id =				from_base(dim_affiliate.private, 10)
+													AND m.affiliate_campaign_id =	from_base(dois.affiliate_campaign_id, 10)
+		LEFT JOIN decline_epi_df e			ON e.affiliate_id =				from_base(dim_affiliate.private, 10)
+													AND e.affiliate_campaign_id =	from_base(dois.affiliate_campaign_id, 10)
+													AND e.date =					date(dois.app_dt)
 )
-
 /* Aggregate the optimization report */
 SELECT
-	dois_raw.created_at_pst,
-	dois_raw.created_at_utc,
-	dois_raw.private_affiliate_id,
-	dois_raw.campaign_name,
-	dois_raw.affiliate_name,
-
-	dois_raw.affiliate_tier,
-	dois_raw.partner_name,
-	dois_raw.min_price,
-	dois_raw.affiliate_id,
-	dois_raw.partner_id,
-	
-	dois_raw.campaign_id,
-	dois_raw.month							AS dois_month,
-	dois_raw.site_url
-	dois_raw.site_domain
-	dois_raw.epcvip_campaign_name,
-
-	SUM(total_payout)						AS total_payout,
-	SUM(total_clicks)						AS total_clicks,
-	SUM(clicks)							    AS clicks,
-	SUM(payout_rate)						AS payout_rate,
-	COUNT(*)								AS Count,
-	AVG(response_time)						AS response_time,
-	SUM(dois_raw.decline_impressions)		AS decline_impressions,
-	SUM(dois_raw.t2_t3_t11_t130_rev)		AS t2_t3_t11_t130_rev,
-	SUM(dois_raw.t2_t3_t130_rev)			AS t2_t3_t130_rev
+	date_trunc('hour', dat.app_dt) AS app_dt,
+	date_trunc('hour', dat.cnv_dt) AS cnv_dt,
+	date_trunc('hour', dat.fnd_dt) AS fnd_dt,
+	dat.app_id,
+	dat.app_uuid,
+	dat.data_state,
+	dat.min_price,
+	dat.affiliate_id,
+	dat.aff_private,
+	dat.affiliate_name,
+	dat.affiliate_tier,
+	dat.affiliate_campaign_id,
+	dat.partner_id,
+	dat.campaign_id,
+	dat.cnv_boosted,
+	dat.campaign_name,
+	dat.partner_name,
+	dat.site_url,
+	dat.site_domain,
+	dat.epcvip_campaign_name,
+	SUM(total_payout)				AS total_payout,
+	SUM(total_clicks)				AS total_clicks,
+	SUM(clicks)					AS clicks,
+	SUM(cnv_rev)					AS cnv_rev,
+	SUM(cnv_payout)				AS cnv_payout,
+	SUM(payout_rate)				AS payout_rate,
+	COUNT(*)						AS count,
+	AVG(cnv_response_time)			AS avg_response_time,
+	SUM(dat.decline_impressions)	AS decline_impressions,
+	SUM(dat.t2_t3_t11_t130_rev)	AS t2_t3_t11_t130_rev,
+	SUM(dat.t2_t3_t130_rev)		AS t2_t3_t130_rev
 FROM
-	dois_raw
-GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+	dat
+GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20
