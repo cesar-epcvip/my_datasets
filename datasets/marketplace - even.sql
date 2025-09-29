@@ -1,7 +1,12 @@
 /* marketplace - even
 *	Cesar
-*	v0.0.9
-*	2025-09-05
+*	v0.0.10
+*	2025-09-18
+*/
+
+/* TODO
+need to include a way to group by funded date, ensuring all the data is included for at least the last month of funded data...
+
 */
 
 WITH
@@ -67,13 +72,13 @@ bid_ AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
 						>= date_add('day', -5, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-						BETWEEN date_add('day', -42+28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -45+28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -157,13 +162,13 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -42, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -178,6 +183,33 @@ app AS (
 			)
 	) q
 	WHERE row_number = 1
+),
+trev AS (
+	SELECT
+		router_log_id,
+		sum(gross_revenue) FILTER(WHERE tier_number = 1)	AS T1_gross_revenue,
+		sum(gross_revenue) FILTER(WHERE tier_number != 1)	AS nonT1_gross_revenue
+		-- sum(affiliate_payout)	AS affiliate_payout
+	FROM
+		traffic_router_prod_curated_iceberg.traffic_event
+	WHERE
+		(
+			(
+				NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
+				AND creation_ts
+					>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			) OR (
+				NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
+				AND creation_ts
+					BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			)
+		)
+		AND event IN ('LFUND', 'LSLD', 'DLSLD', 'CPC', 'ULSLD')
+		-- AND tier_number != 1
+		AND affiliate_id IN (SELECT DISTINCT from_base(private, 10) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+		AND campaign_id IN (SELECT campaing_id FROM traffic_router_prod_curated_iceberg.campaigns WHERE type BETWEEN 0 AND 3 AND affiliate_id IN (503948))
+	GROUP BY 1
 ),
 req AS (
 	SELECT *
@@ -195,13 +227,13 @@ req AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -42, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -225,13 +257,13 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -42, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -263,14 +295,14 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-09-17 13:20:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 
-						BETWEEN date_add('day', -42, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -318,6 +350,7 @@ dat AS (
 		tr_eng.name						AS tr_engagement,
 		tr_camp.name					AS tr_campaign,
 
+		cnv.id							AS cnv_id,
 		cnv.partner_id,
 		  dim_partner.name				AS partner,
 		cnv.campaign_id,
@@ -386,6 +419,7 @@ mrg AS (
 
 		hyb.id								hyb_id,
 		hyb.uuid							hyb_uuid,
+		hyb.router_log_id					hyb_router_log_id,
 		hyb.app_status						hyb_app_status,
 		hyb.request_id						hyb_request_id,
 		hyb.app_dt							hyb_app_dt,
@@ -423,11 +457,16 @@ mrg AS (
 		hyb.data_income_type				hyb_data_income_type,
 		hyb.data_loan_reason				hyb_data_loan_reason,
 		-- cnv
+		hyb.cnv_id							hyb_cnv_id,
 		hyb.cnv_dt							hyb_cnv_dt,
-		hyb.funded_at						hyb_funded_at
+		hyb.funded_at						hyb_funded_at,
+		-- non T1
+		trev.T1_gross_revenue				hyb_T1_gross,
+		trev.nonT1_gross_revenue			hyb_nonT1_gross
 	FROM
 		dat mkt
 		LEFT JOIN dat hyb		ON hyb.x_clickid = mkt.uuid AND hyb.vertical_id = 10
+		LEFT JOIN trev			ON trev.router_log_id = hyb.router_log_id AND hyb.boosted != TRUE
 	WHERE
 		mkt.ping_tree_id IN (
 			SELECT id
@@ -461,6 +500,7 @@ SELECT
 
 	mrg.*,
 
+	ROW_NUMBER() OVER(PARTITION BY mrg.hyb_id ORDER BY mrg.hyb_cnv_id ASC) AS ith_hyb_dup,
 	ROW_NUMBER() OVER(PARTITION BY mrg.mkt_id ORDER BY mrg.hyb_id ASC) AS ith_mkt_dup,
 	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup
 FROM
