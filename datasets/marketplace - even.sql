@@ -1,12 +1,6 @@
-/* marketplace - even
+/* marketplace - even - v0.0.11
 *	Cesar
-*	v0.0.10
-*	2025-09-18
-*/
-
-/* TODO
-need to include a way to group by funded date, ensuring all the data is included for at least the last month of funded data...
-
+*	2025-10-06
 */
 
 WITH
@@ -14,19 +8,32 @@ prule_timeline AS (
 	WITH
 	prule AS (
 		SELECT
-			id,
-			campaign_id,
-			created_at,
-			updated_at,
-			type_name,
-			rate,
-			rate_type,
-			COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
-			fund_rate,
-			fund_rate_type,
+			q.*,
 			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at ASC) AS row_number
-		FROM
-			dois_prod_processed_parquet.campaign_payout_rule
+		FROM (
+			SELECT
+				id,
+				campaign_id,
+				date_trunc('second', created_at) AS created_at,
+				type_name,
+				rate,
+				rate_type,
+				COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
+				fund_rate,
+				fund_rate_type,
+				
+				updated_at,
+				(
+					rate IS DISTINCT FROM LAG(rate) OVER chron
+					OR rate_type IS DISTINCT FROM LAG(rate_type) OVER chron
+					OR fund_rate IS DISTINCT FROM LAG(fund_rate) OVER chron
+					OR fund_rate_type IS DISTINCT FROM LAG(fund_rate_type) OVER chron
+				) AS changed
+			FROM
+				dois_prod_processed_parquet.campaign_payout_rule
+			WINDOW chron AS (PARTITION BY id ORDER BY updated_at ASC)
+		) q
+		WHERE changed != FALSE
 	)
 	SELECT
 		p1.id,
@@ -41,52 +48,67 @@ prule_timeline AS (
 		p2.updated_at AS dt_end
 	FROM
 		prule p1
-		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number + 1)
-),
-bid_ AS (
-	SELECT *
-	FROM (
-		SELECT
-			data_lead_uuid																			AS uuid,
-			TRY(CAST(data_won_bid			AS boolean))											AS won_bid,
-			TRY(CAST(data_offer_clicked		AS boolean))											AS offer_clicked,
-			data_offer_rank																			AS offer_rank,
-			TRY(CAST(regexp_extract(data_bid_price_dollars, '\$([0-9.]+)', 1) AS DECIMAL(8,2)))		AS bid_price_dollars,
-			file_meta_data_timezone_data															AS data_tz,
-			TRY(CAST(
-				with_timezone(
-					CAST(data_request_date AS timestamp),
-					COALESCE(file_meta_data_timezone_data, 'UTC')	-- falling back to UTC where data_tz is unknown
-				) AT TIME ZONE 'UTC' AS TIMESTAMP
-			))																						AS request_date,
-			data_account_name																		AS account_name,
-			data_sub_account_uuid																	AS sub_account_uuid,
-			data_sub_account_name																	AS sub_account_name,
-			file_name,
-			partner_id,
-			max_date,
-			created_at,
-			ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
-		FROM
-			dois_prod_processed_disposition_reports_parquet.even_financial
-		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-						>= date_add('day', -5, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-						BETWEEN date_add('day', -45+28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
-			AND REGEXP_LIKE(file_name, 'Second_Look_Demand_Reporting_-_5KFunds')
-	) q
-	WHERE row_number = 1
+		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
 bid AS (
+	WITH
+	bid_ AS (
+		SELECT *
+		FROM (
+			SELECT
+				TRY(CAST(data_lead_uuid AS UUID))														AS uuid,
+				TRY(CAST(data_won_bid			AS boolean))											AS won_bid,
+				TRY(CAST(data_offer_clicked		AS boolean))											AS offer_clicked,
+				data_offer_rank																			AS offer_rank,
+				TRY(CAST(regexp_extract(data_bid_price_dollars, '\$([0-9.]+)', 1) AS DECIMAL(8,2)))		AS bid_price_dollars,
+				file_meta_data_timezone_data															AS data_tz,
+				TRY(CAST(
+					with_timezone(
+						CAST(data_request_date AS timestamp),
+						COALESCE(file_meta_data_timezone_data, 'UTC')	-- falling back to UTC where data_tz is unknown
+					) AT TIME ZONE 'UTC' AS TIMESTAMP
+				))																						AS request_date,
+				data_account_name																		AS account_name,
+				data_sub_account_uuid																	AS sub_account_uuid,
+				data_sub_account_name																	AS sub_account_name,
+				file_name,
+				partner_id,
+				max_date,
+				created_at,
+				ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
+			FROM
+				dois_prod_processed_disposition_reports_parquet.even_financial
+			WHERE
+				(
+					(
+						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
+							>= date_add('day', -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					) OR (
+						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
+							BETWEEN date_add('day', -45+28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+								AND date_add('day', -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					)
+				)
+				AND strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
+				-- AND REGEXP_LIKE(file_name, 'Second_Look_Demand_Reporting_-_5KFunds')
+		) q
+		WHERE
+			row_number = 1
+			AND (
+				(
+					NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+					AND request_date
+						>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				) OR (
+					NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+					AND request_date
+						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				)
+			)
+	)
 	SELECT *
 	FROM (
 		SELECT
@@ -110,206 +132,161 @@ bid AS (
 	) q
 	WHERE row_number = 1
 ),
-app AS (
-	SELECT *
-	FROM (
-		SELECT
-			id,
-			uuid,
-			status,
-			request_id,
-			created_at,
-			COALESCE(vertical_id, (SELECT pt.vertical_id FROM dois_prod_curated_parquet.dim_ping_tree pt WHERE pt.id = ping_tree_id)) AS vertical_id,
-			affiliate_id,
-			tracking_code_id,
-			ping_tree_id,
-			data_client_affiliate_campaign_id,
-			data_client_application_id,
-			data_client_reference_id,
-			data_client_reference_id_3,
-			flags_min_price AS min_price,
-			flags_keywords AS keywords,
-			-- TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
-			TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
-			TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
-			COALESCE(
-				/* lambda function gets the smallest id from the list of previous applications */
-				array_min(
-					transform(
-						CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, varchar>)),
-						x -> CAST(element_at(x, 'id') AS bigint)
-					)
-				),
-				/* if there is no list of previous applications, the current should be the original */
-				id
-			) AS original_application_id,
-			data_phone,
-			data_email,
-
-			TRY(date(data_dob))											AS data_dob,
-			data_state,
-			TRY(CAST(data_net_monthly_income AS DECIMAL(10,2)))			AS data_NMI,
-			TRY(CAST(data_requested_loan_amount AS DECIMAL(10,2)))		AS data_RLA,
-			TRY(from_base(data_bank_account_type, 10))					AS data_bank_account_type,
-			TRY(from_base(data_credit_score, 10))						AS data_credit_score,
-			TRY(data_home_owner = 'true')								AS data_home_owner,
-			TRY(from_base(data_income_type, 10))						AS data_income_type,
-			TRY(from_base(data_loan_reason, 10))						AS data_loan_reason,
-
-			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
-		FROM
-			dois_prod_processed_parquet.application_normalized
-		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
-			AND (
-				(
-					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 10)
-					AND
-					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-				) OR (
-					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
-				)
-			)
-	) q
-	WHERE row_number = 1
-),
-trev AS (
-	SELECT
-		router_log_id,
-		sum(gross_revenue) FILTER(WHERE tier_number = 1)	AS T1_gross_revenue,
-		sum(gross_revenue) FILTER(WHERE tier_number != 1)	AS nonT1_gross_revenue
-		-- sum(affiliate_payout)	AS affiliate_payout
-	FROM
-		traffic_router_prod_curated_iceberg.traffic_event
-	WHERE
-		(
-			(
-				NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-				AND creation_ts
-					>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			) OR (
-				NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-				AND creation_ts
-					BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			)
-		)
-		AND event IN ('LFUND', 'LSLD', 'DLSLD', 'CPC', 'ULSLD')
-		-- AND tier_number != 1
-		AND affiliate_id IN (SELECT DISTINCT from_base(private, 10) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-		AND campaign_id IN (SELECT campaing_id FROM traffic_router_prod_curated_iceberg.campaigns WHERE type BETWEEN 0 AND 3 AND affiliate_id IN (503948))
-	GROUP BY 1
-),
-req AS (
-	SELECT *
-	FROM (
-		SELECT
-			r.id,
-			r.created_at,
-			r.client_id,
-			-- r.payload,
-			TRY(json_extract_scalar(json_extract_scalar(r.payload, '$.applicant_data'), '$.x_clickid')) AS x_clickid,
-			ROW_NUMBER() OVER(PARTITION BY r.id ORDER BY r.updated_at DESC) AS row_number
-		FROM
-			(SELECT DISTINCT request_id FROM app) a
-			JOIN dois_prod_processed_parquet.request r ON r.id = a.request_id
-		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
-			AND r.route_name IN ('api_v2.0_ping_tree_apply')
-			-- AND id IN (SELECT request_id FROM app WHERE vertical_id != 20)
-	) q
-	WHERE row_number = 1
-		AND x_clickid IS NOT NULL
-),
-res AS (
-	SELECT *
-	FROM (
-		SELECT
-			-- r.id,
-			r.request_id,
-			r.response_time,
-			ROW_NUMBER() OVER (partition BY r.id ORDER BY r.updated_at DESC) AS row_number
-		FROM
-			(SELECT DISTINCT request_id FROM app) a
-			JOIN dois_prod_processed_parquet.response r ON r.request_id = a.request_id
-		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
-			-- AND request_id IN (SELECT request_id FROM app WHERE vertical_id != 20)
-	) q
-	WHERE row_number = 1
-),
-cnv AS (
-	SELECT *
-	FROM (
-		SELECT
-			c.id,
-			c.created_at,
-			c.application_id,
-			c.partner_id,
-			c.integration_id,
-			c.campaign_id,
-			c.boosted,
-			c.price + c.price_adjustment AS rev,
-			c.payout,
-			if(c.evaluate_redirect = true, c.redirect_status_name, 'not evaluated') as redirect_status,
-			c.funded_at,
-			prule.type_name AS payrule,
-			ROW_NUMBER() OVER(PARTITION BY c.id ORDER BY c.updated_at DESC) AS row_number
-		FROM
-			dois_prod_processed_parquet.conversion c
-			-- JOIN (SELECT DISTINCT id FROM app) a ON a.id = c.application_id
-			LEFT JOIN prule_timeline prule ON (prule.id = c.campaign_payout_rule_id AND prule.dt_start <= c.created_at AND COALESCE(c.created_at < prule.dt_end, TRUE))
-		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-09-18 13:35:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-
-						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
-	) q
-	WHERE row_number = 1
-),
 dat AS (
+	WITH
+	app AS (
+		SELECT
+			q.*,
+			dim_ping_tree.vertical_id AS vertical_id
+		FROM (
+			SELECT
+				id,
+				uuid,
+				status,
+				request_id,
+				created_at,
+				affiliate_id,
+				tracking_code_id,
+				ping_tree_id,
+				data_client_affiliate_campaign_id,
+				data_client_application_id,
+				data_client_reference_id,
+				data_client_reference_id_3,
+				flags_min_price AS min_price,
+				flags_keywords AS keywords,
+				-- TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
+				TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
+				TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
+				COALESCE(
+					/* lambda function gets the smallest id from the list of previous applications */
+					array_min(
+						transform(
+							CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, varchar>)),
+							x -> CAST(element_at(x, 'id') AS bigint)
+						)
+					),
+					/* if there is no list of previous applications, the current should be the original */
+					id
+				) AS original_application_id,
+				data_phone,
+				data_email,
+
+				TRY(date(data_dob))											AS data_dob,
+				data_state,
+				TRY(CAST(data_net_monthly_income AS DECIMAL(10,2)))			AS data_NMI,
+				TRY(CAST(data_requested_loan_amount AS DECIMAL(10,2)))		AS data_RLA,
+				TRY(from_base(data_bank_account_type, 10))					AS data_bank_account_type,
+				TRY(from_base(data_credit_score, 10))						AS data_credit_score,
+				TRY(data_home_owner = 'true')								AS data_home_owner,
+				TRY(from_base(data_income_type, 10))						AS data_income_type,
+				TRY(from_base(data_loan_reason, 10))						AS data_loan_reason,
+
+				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
+			FROM
+				dois_prod_processed_parquet.application_normalized
+			WHERE
+				(
+					(
+						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+							>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					) OR (
+						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+							BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+								AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					)
+				)
+				AND (
+					(
+						affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+					) OR (
+						ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
+					)
+				)
+		) q
+			LEFT JOIN
+			dois_prod_curated_parquet.dim_ping_tree ON dim_ping_tree.id = q.ping_tree_id
+		WHERE row_number = 1
+	),
+	req AS (
+		SELECT *
+		FROM (
+			SELECT
+				r.id,
+				r.created_at,
+				r.client_id,
+				-- r.payload,
+				TRY(json_extract_scalar(json_extract_scalar(r.payload, '$.applicant_data'), '$.x_clickid')) AS x_clickid,
+				ROW_NUMBER() OVER(PARTITION BY r.id ORDER BY r.updated_at DESC) AS row_number
+			FROM
+				dois_prod_processed_parquet.request r
+				INNER JOIN (
+					SELECT DISTINCT date_trunc('hour', created_at) dt FROM app
+				) sieve ON (
+						r.year =	date_format(sieve.dt, '%Y') AND
+						r.month =	date_format(sieve.dt, '%m') AND
+						r.day =		date_format(sieve.dt, '%d') AND
+						r.hour =	date_format(sieve.dt, '%H')
+					)
+			WHERE
+				-- (
+				-- 	(
+				-- 		NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+				-- 		AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				-- 			>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				-- 	) OR (
+				-- 		NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+				-- 		AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				-- 			BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				-- 				AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				-- 	)
+				-- )
+				r.route_name IN ('api_v2.0_ping_tree_apply')
+				AND r.id IN (SELECT request_id FROM app)
+		) q
+		WHERE row_number = 1
+			AND x_clickid IS NOT NULL
+	),
+	cnv AS (
+		SELECT *
+		FROM (
+			SELECT
+				c.id,
+				c.created_at,
+				c.application_id,
+				c.partner_id,
+				c.integration_id,
+				c.campaign_id,
+				c.boosted,
+				c.price + c.price_adjustment AS rev,
+				c.payout,
+				if(c.evaluate_redirect = true, c.redirect_status_name, 'not evaluated') as redirect_status,
+				c.funded_at,
+				prule.type_name AS payrule,
+				ROW_NUMBER() OVER(PARTITION BY c.id ORDER BY c.updated_at DESC) AS row_number
+			FROM
+				dois_prod_processed_parquet.conversion c
+				JOIN (SELECT DISTINCT id FROM app) a ON a.id = c.application_id
+				LEFT JOIN prule_timeline prule ON (prule.id = c.campaign_payout_rule_id AND prule.dt_start <= c.created_at AND COALESCE(c.created_at < prule.dt_end, TRUE))
+			WHERE
+				(
+					(
+						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+							>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					) OR (
+						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
+						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+
+							BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+								AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					)
+				)
+		) q
+		WHERE row_number = 1
+	)
+
 	SELECT
 		app.id							AS id,
 		app.uuid						AS uuid,
@@ -321,9 +298,9 @@ dat AS (
 		app.affiliate_id				AS affiliate_id,
 		app.tracking_code_id			AS tracking_code_id,
 		app.ping_tree_id				AS ping_tree_id,
-		  dim_ping_tree.name			AS ping_tree,
+		dim_ping_tree.name				AS ping_tree,
 		app.data_client_affiliate_campaign_id AS client_affiliate_campaign_id,
-		app.data_client_application_id	AS client_application_id,
+		TRY(CAST(app.data_client_application_id AS UUID))	AS client_application_id,
 		app.data_client_reference_id	AS client_reference_id,
 		app.min_price					AS min_price,
 		app.keywords					AS keywords,
@@ -344,29 +321,28 @@ dat AS (
 		req.x_clickid					AS x_clickid,
 		-- json_extract_scalar(json_extract_scalar(req.payload, '$.applicant_data'), '$.x_clickid') AS x_clickid,
 
-		res.response_time				AS DOIS_response_time,
-
 		tr_eng.tier_number				AS tr_engagement_tier,
 		tr_eng.name						AS tr_engagement,
 		tr_camp.name					AS tr_campaign,
 
 		cnv.id							AS cnv_id,
 		cnv.partner_id,
-		  dim_partner.name				AS partner,
+		dim_partner.name				AS partner,
 		cnv.campaign_id,
-		  dim_campaign.name				AS campaign,
-		  dim_integration.vertical_id	AS cnv_vertical_id,
+		dim_campaign.name				AS campaign,
+		dim_integration.vertical_id		AS cnv_vertical_id,
 		cnv.boosted,
 		cnv.rev,
 		cnv.payout,
 		cnv.redirect_status,
 		cnv.payrule,
 		cnv.created_at					AS cnv_dt,
-		cnv.funded_at
+		cnv.funded_at,
+
+		ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.id DESC) AS ith_cnv
 	FROM
 		app
 		LEFT JOIN req ON req.id = app.request_id
-		LEFT JOIN res ON res.request_id = app.request_id
 		LEFT JOIN cnv ON cnv.application_id = app.id
 		LEFT JOIN dois_prod_curated_parquet.dim_integration								ON dim_integration.id = cnv.integration_id
 		LEFT JOIN dois_prod_curated_parquet.dim_partner									ON dim_partner.id = cnv.partner_id
@@ -392,7 +368,6 @@ mrg AS (
 		mkt.client_affiliate_campaign_id	mkt_client_affiliate_campaign_id,
 		mkt.client_application_id			mkt_client_application_id,
 		mkt.client_reference_id				mkt_client_reference_id,
-		mkt.DOIS_response_time				mkt_DOIS_response_time,
 		mkt.tr_engagement_tier				mkt_tr_engagement_tier,
 		mkt.tr_engagement					mkt_tr_engagement,
 		mkt.tr_campaign						mkt_tr_campaign,
@@ -431,7 +406,6 @@ mrg AS (
 		hyb.client_affiliate_campaign_id	hyb_client_affiliate_campaign_id,
 		hyb.client_application_id			hyb_client_application_id,
 		hyb.client_reference_id				hyb_client_reference_id,
-		hyb.DOIS_response_time				hyb_DOIS_response_time,
 		hyb.tr_engagement_tier				hyb_tr_engagement_tier,
 		hyb.tr_engagement					hyb_tr_engagement,
 		hyb.tr_campaign						hyb_tr_campaign,
@@ -459,21 +433,17 @@ mrg AS (
 		-- cnv
 		hyb.cnv_id							hyb_cnv_id,
 		hyb.cnv_dt							hyb_cnv_dt,
-		hyb.funded_at						hyb_funded_at,
-		-- non T1
+		hyb.ith_cnv							hyb_ith_cnv,
+		hyb.funded_at						hyb_funded_at
+		/*-- non T1
 		trev.T1_gross_revenue				hyb_T1_gross,
-		trev.nonT1_gross_revenue			hyb_nonT1_gross
+		trev.nonT1_gross_revenue			hyb_nonT1_gross*/
 	FROM
 		dat mkt
-		LEFT JOIN dat hyb		ON hyb.x_clickid = mkt.uuid AND hyb.vertical_id = 10
-		LEFT JOIN trev			ON trev.router_log_id = hyb.router_log_id AND hyb.boosted != TRUE
+		LEFT JOIN dat hyb		ON hyb.vertical_id != 20 AND (hyb.x_clickid = mkt.uuid)
+		/*LEFT JOIN trev		ON trev.router_log_id = hyb.router_log_id AND hyb.ith_cnv = 1*/
 	WHERE
-		mkt.ping_tree_id IN (
-			SELECT id
-			FROM dois_prod_curated_parquet.dim_ping_tree
-			WHERE vertical_id = 20 AND REGEXP_LIKE(name, '(?i)(( |-)Even)')
-		)
-		AND mkt.vertical_id = 20
+		mkt.vertical_id = 20
 )
 
 SELECT
@@ -497,10 +467,12 @@ SELECT
 	dim_affiliate_mkt.client_id			mkt_client_id,
 	dim_affiliate_hyb.name				hyb_affiliate,
 	dim_affiliate_hyb.client_id			hyb_client_id,
+	dim_tracking_code_mkt.public		mkt_trk_public,
+	dim_tracking_code_mkt.private		mkt_trk_private,
+	dim_tracking_code_hyb.public		hyb_trk_public,
+	dim_tracking_code_hyb.private		hyb_trk_private,
 
 	mrg.*,
-
-	ROW_NUMBER() OVER(PARTITION BY mrg.hyb_id ORDER BY mrg.hyb_cnv_id ASC) AS ith_hyb_dup,
 	ROW_NUMBER() OVER(PARTITION BY mrg.mkt_id ORDER BY mrg.hyb_id ASC) AS ith_mkt_dup,
 	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup
 FROM
@@ -511,3 +483,5 @@ FROM
 						AND mrg.mkt_payout - bid.bid_price_dollars BETWEEN -0.02 AND 0.02
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_mkt			ON dim_affiliate_mkt.id = mkt_affiliate_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_hyb			ON dim_affiliate_hyb.id = hyb_affiliate_id
+	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code dim_tracking_code_mkt	ON dim_tracking_code_mkt.id = mkt_tracking_code_id
+	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code dim_tracking_code_hyb	ON dim_tracking_code_hyb.id = hyb_tracking_code_id
