@@ -1,9 +1,38 @@
-/* marketplace - even - v0.0.11
+/* marketplace - even - v0.0.12
 *	Cesar
-*	2025-10-06
+*	2025-10-08
 */
 
 WITH
+utc_sieve AS (
+	SELECT
+		dt,
+		date_format(dt, '%Y') yr,
+		date_format(dt, '%m') mo,
+		date_format(dt, '%d') dy,
+		date_format(dt, '%H') hr
+	FROM UNNEST(
+		SEQUENCE(
+			/*
+			CAST(TIMESTAMP '2025-09-26 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
+			CAST(TIMESTAMP '2025-09-26 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
+			*/
+			/*
+			CAST(date_add('day',	-5, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+			CAST(date_add('day',	-4, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+			*/
+			IF (NOW() > TIMESTAMP '2025-10-08 21:30:00 US/Pacific',
+				CAST(date_add('day',   -14, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+				CAST(date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
+			),
+			IF (NOW() > TIMESTAMP '2025-10-08 21:30:00 US/Pacific',
+				CAST(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+				CAST(date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
+			),
+			INTERVAL '1' HOUR
+		)
+	) AS t(dt)
+),
 prule_timeline AS (
 	WITH
 	prule AS (
@@ -78,36 +107,17 @@ bid AS (
 				ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
 			FROM
 				dois_prod_processed_disposition_reports_parquet.even_financial
-			WHERE
-				(
-					(
-						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-							>= date_add('day', -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					) OR (
-						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-							BETWEEN date_add('day', -45+28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-								AND date_add('day', -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					)
+				JOIN (SELECT yr, mo, dy FROM utc_sieve GROUP BY 1,2,3) s ON (
+					year = yr AND month = mo AND day = dy
 				)
-				AND strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
-				-- AND REGEXP_LIKE(file_name, 'Second_Look_Demand_Reporting_-_5KFunds')
+			WHERE
+				strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
 		) q
 		WHERE
 			row_number = 1
-			AND (
-				(
-					NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-					AND request_date
-						>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-					AND request_date
-						BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			AND request_date
+				BETWEEN (SELECT LEAST(with_timezone(date_add('day', 28, min(dt)), 'UTC'), date_add('day',   -3, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC') FROM utc_sieve)
+					AND (SELECT with_timezone(date_add('day', 28, max(dt)), 'UTC') FROM utc_sieve)
 	)
 	SELECT *
 	FROM (
@@ -184,19 +194,11 @@ dat AS (
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.application_normalized
-			WHERE
-				(
-					(
-						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					) OR (
-						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-								AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					)
+				JOIN utc_sieve ON (
+					year = yr AND month = mo AND day = dy AND hour = hr
 				)
+			WHERE
+				year IN ('2025', '2026')
 				AND (
 					(
 						affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
@@ -217,7 +219,7 @@ dat AS (
 				r.created_at,
 				r.client_id,
 				-- r.payload,
-				TRY(json_extract_scalar(json_extract_scalar(r.payload, '$.applicant_data'), '$.x_clickid')) AS x_clickid,
+				TRY(CAST(json_extract_scalar(json_extract_scalar(r.payload, '$.applicant_data'), '$.x_clickid') AS UUID)) AS x_clickid,
 				ROW_NUMBER() OVER(PARTITION BY r.id ORDER BY r.updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.request r
@@ -230,19 +232,8 @@ dat AS (
 						r.hour =	date_format(sieve.dt, '%H')
 					)
 			WHERE
-				-- (
-				-- 	(
-				-- 		NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-				-- 		AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-				-- 			>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				-- 	) OR (
-				-- 		NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-				-- 		AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-				-- 			BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				-- 				AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				-- 	)
-				-- )
-				r.route_name IN ('api_v2.0_ping_tree_apply')
+				year IN ('2025', '2026')
+				AND r.route_name IN ('api_v2.0_ping_tree_apply')
 				AND r.id IN (SELECT request_id FROM app)
 		) q
 		WHERE row_number = 1
@@ -253,6 +244,7 @@ dat AS (
 		FROM (
 			SELECT
 				c.id,
+				c.status,
 				c.created_at,
 				c.application_id,
 				c.partner_id,
@@ -267,21 +259,17 @@ dat AS (
 				ROW_NUMBER() OVER(PARTITION BY c.id ORDER BY c.updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.conversion c
+				JOIN utc_sieve ON (
+					year = yr AND month = mo AND day = dy AND hour = hr
+				)
 				JOIN (SELECT DISTINCT id FROM app) a ON a.id = c.application_id
 				LEFT JOIN prule_timeline prule ON (prule.id = c.campaign_payout_rule_id AND prule.dt_start <= c.created_at AND COALESCE(c.created_at < prule.dt_end, TRUE))
 			WHERE
-				(
-					(
-						NOW() > TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					) OR (
-						NOW() <= TIMESTAMP '2025-10-06 12:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-
-							BETWEEN date_add('day', -45, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-								AND date_add('day', -12, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					)
+				year IN ('2025', '2026')
+				AND (
+					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+					OR
+					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
 				)
 		) q
 		WHERE row_number = 1
@@ -289,7 +277,7 @@ dat AS (
 
 	SELECT
 		app.id							AS id,
-		app.uuid						AS uuid,
+		TRY(CAST(app.uuid AS UUID))		AS uuid,
 		app.status						AS app_status,
 		app.original_application_id		AS original_application_id,
 		app.request_id					AS request_id,
@@ -297,6 +285,8 @@ dat AS (
 		COALESCE(app.vertical_id, dim_ping_tree.vertical_id) AS vertical_id,
 		app.affiliate_id				AS affiliate_id,
 		app.tracking_code_id			AS tracking_code_id,
+		dim_tracking_code.public		AS trk_public,
+		dim_tracking_code.private		AS trk_private,
 		app.ping_tree_id				AS ping_tree_id,
 		dim_ping_tree.name				AS ping_tree,
 		app.data_client_affiliate_campaign_id AS client_affiliate_campaign_id,
@@ -325,6 +315,7 @@ dat AS (
 		tr_eng.name						AS tr_engagement,
 		tr_camp.name					AS tr_campaign,
 
+		cnv.status						AS cnv_status,
 		cnv.id							AS cnv_id,
 		cnv.partner_id,
 		dim_partner.name				AS partner,
@@ -342,18 +333,20 @@ dat AS (
 		ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.id DESC) AS ith_cnv
 	FROM
 		app
-		LEFT JOIN req ON req.id = app.request_id
 		LEFT JOIN cnv ON cnv.application_id = app.id
+		LEFT JOIN req ON req.id = app.request_id
+
 		LEFT JOIN dois_prod_curated_parquet.dim_integration								ON dim_integration.id = cnv.integration_id
 		LEFT JOIN dois_prod_curated_parquet.dim_partner									ON dim_partner.id = cnv.partner_id
 		LEFT JOIN dois_prod_curated_parquet.dim_campaign								ON dim_campaign.id = cnv.campaign_id
 		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree								ON dim_ping_tree.id = app.ping_tree_id
+		LEFT JOIN dois_prod_curated_parquet.dim_tracking_code							ON dim_tracking_code.id = app.tracking_code_id
 
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
 		LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON tr_camp.campaign_id = tr_eng.campaign_id
 ),
-mrg AS (
+dat_mkt AS (
 	SELECT
 		mkt.id								mkt_id,
 		mkt.uuid							mkt_uuid,
@@ -363,6 +356,8 @@ mrg AS (
 		mkt.vertical_id						mkt_vertical_id,
 		mkt.affiliate_id					mkt_affiliate_id,
 		mkt.tracking_code_id				mkt_tracking_code_id,
+		mkt.trk_public						mkt_trk_public,
+		mkt.trk_private						mkt_trk_private,
 		mkt.ping_tree_id					mkt_ping_tree_id,
 		mkt.ping_tree						mkt_ping_tree,
 		mkt.client_affiliate_campaign_id	mkt_client_affiliate_campaign_id,
@@ -371,6 +366,9 @@ mrg AS (
 		mkt.tr_engagement_tier				mkt_tr_engagement_tier,
 		mkt.tr_engagement					mkt_tr_engagement,
 		mkt.tr_campaign						mkt_tr_campaign,
+		mkt.keywords						mkt_keywords,
+		-- cnv
+		mkt.cnv_status						mkt_cnv_status,
 		mkt.cnv_vertical_id					mkt_cnv_vertical_id,
 		mkt.partner_id						mkt_partner_id,
 		mkt.partner							mkt_partner,
@@ -380,8 +378,8 @@ mrg AS (
 		mkt.payout							mkt_payout,
 		mkt.redirect_status					mkt_redirect_status,
 		mkt.payrule							mkt_payrule,
-		mkt.keywords						mkt_keywords,
 		-- demo
+		mkt.data_email						mkt_data_email,
 		mkt.data_dob						mkt_data_dob,
 		mkt.data_state						mkt_data_state,
 		mkt.data_NMI						mkt_data_NMI,
@@ -390,8 +388,14 @@ mrg AS (
 		mkt.data_credit_score				mkt_data_credit_score,
 		mkt.data_home_owner					mkt_data_home_owner,
 		mkt.data_income_type				mkt_data_income_type,
-		mkt.data_loan_reason				mkt_data_loan_reason,
-
+		mkt.data_loan_reason				mkt_data_loan_reason
+	FROM
+		dat mkt
+	WHERE
+		vertical_id = 20
+),
+dat_hyb AS (
+	SELECT
 		hyb.id								hyb_id,
 		hyb.uuid							hyb_uuid,
 		hyb.router_log_id					hyb_router_log_id,
@@ -401,6 +405,8 @@ mrg AS (
 		hyb.vertical_id						hyb_vertical_id,
 		hyb.affiliate_id					hyb_affiliate_id,
 		hyb.tracking_code_id				hyb_tracking_code_id,
+		hyb.trk_public						hyb_trk_public,
+		hyb.trk_private						hyb_trk_private,
 		hyb.ping_tree_id					hyb_ping_tree_id,
 		hyb.ping_tree						hyb_ping_tree,
 		hyb.client_affiliate_campaign_id	hyb_client_affiliate_campaign_id,
@@ -409,6 +415,12 @@ mrg AS (
 		hyb.tr_engagement_tier				hyb_tr_engagement_tier,
 		hyb.tr_engagement					hyb_tr_engagement,
 		hyb.tr_campaign						hyb_tr_campaign,
+		hyb.min_price						hyb_min_price,
+		-- cnv
+		hyb.cnv_id							hyb_cnv_id,
+		hyb.cnv_dt							hyb_cnv_dt,
+		hyb.ith_cnv							hyb_ith_cnv,
+		hyb.funded_at						hyb_funded_at,
 		hyb.cnv_vertical_id					hyb_cnv_vertical_id,
 		hyb.partner_id						hyb_partner_id,
 		hyb.partner							hyb_partner,
@@ -419,8 +431,8 @@ mrg AS (
 		hyb.payout							hyb_payout,
 		hyb.redirect_status					hyb_redirect_status,
 		hyb.payrule							hyb_payrule,
-		hyb.min_price						hyb_min_price,
 		-- demo
+		hyb.data_email						hyb_data_email,
 		hyb.data_dob						hyb_data_dob,
 		hyb.data_state						hyb_data_state,
 		hyb.data_NMI						hyb_data_NMI,
@@ -430,20 +442,170 @@ mrg AS (
 		hyb.data_home_owner					hyb_data_home_owner,
 		hyb.data_income_type				hyb_data_income_type,
 		hyb.data_loan_reason				hyb_data_loan_reason,
-		-- cnv
-		hyb.cnv_id							hyb_cnv_id,
-		hyb.cnv_dt							hyb_cnv_dt,
-		hyb.ith_cnv							hyb_ith_cnv,
-		hyb.funded_at						hyb_funded_at
-		/*-- non T1
-		trev.T1_gross_revenue				hyb_T1_gross,
-		trev.nonT1_gross_revenue			hyb_nonT1_gross*/
+
+		hyb.x_clickid						hyb_x_clickid
 	FROM
-		dat mkt
-		LEFT JOIN dat hyb		ON hyb.vertical_id != 20 AND (hyb.x_clickid = mkt.uuid)
-		/*LEFT JOIN trev		ON trev.router_log_id = hyb.router_log_id AND hyb.ith_cnv = 1*/
+		dat hyb
 	WHERE
-		mkt.vertical_id = 20
+		vertical_id NOT IN (20, 23)
+),
+honly AS (
+	WITH
+	tr_log AS (
+		SELECT
+			rl.router_log_id,
+			MAX(rl.origin_log_id) AS origin_log_id	-- for t2, should point back to originating t1
+			-- rl.tier_number,
+			-- rl.affiliate_id
+		FROM
+			traffic_router_prod_processed_iceberg.router_log rl
+		WHERE
+			rl.router_log_id IN (SELECT DISTINCT router_log_id FROM dat where vertical_id = 23)
+			AND creation_ts BETWEEN (SELECT min(dt) FROM utc_sieve) AND (SELECT max(dt) FROM utc_sieve)
+			AND affiliate_id IN (SELECT DISTINCT CAST(private AS integer) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+			AND rl.origin_log_id IS NOT NULL
+		GROUP BY 1
+	)
+	
+	SELECT
+		tr_log.origin_log_id					honly_origin_log_id,
+
+		-- dat.id								honly_id,
+		-- dat.uuid								honly_uuid,
+		-- dat.router_log_id					honly_router_log_id,
+		-- -- cnv
+		-- dat.cnv_id							honly_cnv_id,
+		-- dat.cnv_dt							honly_cnv_dt,
+		-- dat.ith_cnv							honly_ith_cnv,
+		-- dat.funded_at						honly_funded_at,
+		-- dat.cnv_vertical_id					honly_cnv_vertical_id,
+		-- dat.partner_id						honly_partner_id,
+		-- dat.partner							honly_partner,
+		-- dat.campaign_id						honly_campaign_id,
+		-- dat.campaign							honly_campaign,
+		-- dat.rev								honly_revenue,
+		-- dat.boosted							honly_boosted,
+		-- dat.payout							honly_payout,
+		-- dat.redirect_status					honly_redirect_status,
+		-- dat.payrule							honly_payrule
+
+		ARRAY_DISTINCT(ARRAY_AGG(honly_uuid))	honly_uuids,
+		SUM(dat.rev)							honly_revenue
+	FROM
+		dat
+		LEFT JOIN tr_log ON tr_log.router_log_id = dat.router_log_id
+	WHERE
+		vertical_id = 23
+),
+mrg1 AS (
+	SELECT
+		*
+	FROM
+		dat_mkt mkt
+		LEFT JOIN dat_hyb hyb1	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+									AND hyb1.hyb_id > mkt_id
+									AND hyb1.hyb_x_clickid = mkt_uuid
+),
+mrg AS (
+	SELECT
+		mrg1.mkt_id,
+		mrg1.mkt_uuid,
+		mrg1.mkt_app_status,
+		mrg1.mkt_request_id,
+		mrg1.mkt_app_dt,
+		mrg1.mkt_vertical_id,
+		mrg1.mkt_affiliate_id,
+		mrg1.mkt_tracking_code_id,
+		mrg1.mkt_trk_public,
+		mrg1.mkt_trk_private,
+		mrg1.mkt_ping_tree_id,
+		mrg1.mkt_ping_tree,
+		mrg1.mkt_client_affiliate_campaign_id,
+		mrg1.mkt_client_application_id,
+		mrg1.mkt_client_reference_id,
+		mrg1.mkt_tr_engagement_tier,
+		mrg1.mkt_tr_engagement,
+		mrg1.mkt_tr_campaign,
+		mrg1.mkt_keywords,
+		mrg1.mkt_cnv_status,
+		mrg1.mkt_cnv_vertical_id,
+		mrg1.mkt_partner_id,
+		mrg1.mkt_partner,
+		mrg1.mkt_campaign_id,
+		mrg1.mkt_campaign,
+		mrg1.mkt_revenue,
+		mrg1.mkt_payout,
+		mrg1.mkt_redirect_status,
+		mrg1.mkt_payrule,
+		mrg1.mkt_data_email,
+		mrg1.mkt_data_dob,
+		mrg1.mkt_data_state,
+		mrg1.mkt_data_NMI,
+		mrg1.mkt_data_RLA,
+		mrg1.mkt_data_bank_account_type,
+		mrg1.mkt_data_credit_score,
+		mrg1.mkt_data_home_owner,
+		mrg1.mkt_data_income_type,
+		mrg1.mkt_data_loan_reason,
+		
+		COALESCE(mrg1.hyb_id,							hyb2.hyb_id)							AS hyb_id,
+		COALESCE(mrg1.hyb_uuid,							hyb2.hyb_uuid)							AS hyb_uuid,
+		COALESCE(mrg1.hyb_router_log_id,				hyb2.hyb_router_log_id)					AS hyb_router_log_id,
+		COALESCE(mrg1.hyb_app_status,					hyb2.hyb_app_status)					AS hyb_app_status,
+		COALESCE(mrg1.hyb_request_id,					hyb2.hyb_request_id)					AS hyb_request_id,
+		COALESCE(mrg1.hyb_app_dt,						hyb2.hyb_app_dt)						AS hyb_app_dt,
+		COALESCE(mrg1.hyb_vertical_id,					hyb2.hyb_vertical_id)					AS hyb_vertical_id,
+		COALESCE(mrg1.hyb_affiliate_id,					hyb2.hyb_affiliate_id)					AS hyb_affiliate_id,
+		COALESCE(mrg1.hyb_tracking_code_id,				hyb2.hyb_tracking_code_id)				AS hyb_tracking_code_id,
+		COALESCE(mrg1.hyb_trk_public,					hyb2.hyb_trk_public)					AS hyb_trk_public,
+		COALESCE(mrg1.hyb_trk_private,					hyb2.hyb_trk_private)					AS hyb_trk_private,
+		COALESCE(mrg1.hyb_ping_tree_id,					hyb2.hyb_ping_tree_id)					AS hyb_ping_tree_id,
+		COALESCE(mrg1.hyb_ping_tree,					hyb2.hyb_ping_tree)						AS hyb_ping_tree,
+		COALESCE(mrg1.hyb_client_affiliate_campaign_id,	hyb2.hyb_client_affiliate_campaign_id)	AS hyb_client_affiliate_campaign_id,
+		COALESCE(mrg1.hyb_client_application_id,		hyb2.hyb_client_application_id)			AS hyb_client_application_id,
+		COALESCE(mrg1.hyb_client_reference_id,			hyb2.hyb_client_reference_id)			AS hyb_client_reference_id,
+		COALESCE(mrg1.hyb_tr_engagement_tier,			hyb2.hyb_tr_engagement_tier)			AS hyb_tr_engagement_tier,
+		COALESCE(mrg1.hyb_tr_engagement,				hyb2.hyb_tr_engagement)					AS hyb_tr_engagement,
+		COALESCE(mrg1.hyb_tr_campaign,					hyb2.hyb_tr_campaign)					AS hyb_tr_campaign,
+		COALESCE(mrg1.hyb_min_price,					hyb2.hyb_min_price)						AS hyb_min_price,
+		COALESCE(mrg1.hyb_cnv_id,						hyb2.hyb_cnv_id)						AS hyb_cnv_id,
+		COALESCE(mrg1.hyb_cnv_dt,						hyb2.hyb_cnv_dt)						AS hyb_cnv_dt,
+		COALESCE(mrg1.hyb_ith_cnv,						hyb2.hyb_ith_cnv)						AS hyb_ith_cnv,
+		COALESCE(mrg1.hyb_funded_at,					hyb2.hyb_funded_at)						AS hyb_funded_at,
+		COALESCE(mrg1.hyb_cnv_vertical_id,				hyb2.hyb_cnv_vertical_id)				AS hyb_cnv_vertical_id,
+		COALESCE(mrg1.hyb_partner_id,					hyb2.hyb_partner_id)					AS hyb_partner_id,
+		COALESCE(mrg1.hyb_partner,						hyb2.hyb_partner)						AS hyb_partner,
+		COALESCE(mrg1.hyb_campaign_id,					hyb2.hyb_campaign_id)					AS hyb_campaign_id,
+		COALESCE(mrg1.hyb_campaign,						hyb2.hyb_campaign)						AS hyb_campaign,
+		COALESCE(mrg1.hyb_revenue,						hyb2.hyb_revenue)						AS hyb_revenue,
+		COALESCE(mrg1.hyb_boosted,						hyb2.hyb_boosted)						AS hyb_boosted,
+		COALESCE(mrg1.hyb_payout,						hyb2.hyb_payout)						AS hyb_payout,
+		COALESCE(mrg1.hyb_redirect_status,				hyb2.hyb_redirect_status)				AS hyb_redirect_status,
+		COALESCE(mrg1.hyb_payrule,						hyb2.hyb_payrule)						AS hyb_payrule,
+		COALESCE(mrg1.hyb_data_email,					hyb2.hyb_data_email)					AS hyb_data_email,
+		COALESCE(mrg1.hyb_data_dob,						hyb2.hyb_data_dob)						AS hyb_data_dob,
+		COALESCE(mrg1.hyb_data_state,					hyb2.hyb_data_state)					AS hyb_data_state,
+		COALESCE(mrg1.hyb_data_NMI,						hyb2.hyb_data_NMI)						AS hyb_data_NMI,
+		COALESCE(mrg1.hyb_data_RLA,						hyb2.hyb_data_RLA)						AS hyb_data_RLA,
+		COALESCE(mrg1.hyb_data_bank_account_type,		hyb2.hyb_data_bank_account_type)		AS hyb_data_bank_account_type,
+		COALESCE(mrg1.hyb_data_credit_score,			hyb2.hyb_data_credit_score)				AS hyb_data_credit_score,
+		COALESCE(mrg1.hyb_data_home_owner,				hyb2.hyb_data_home_owner)				AS hyb_data_home_owner,
+		COALESCE(mrg1.hyb_data_income_type,				hyb2.hyb_data_income_type)				AS hyb_data_income_type,
+		COALESCE(mrg1.hyb_data_loan_reason,				hyb2.hyb_data_loan_reason)				AS hyb_data_loan_reason,
+		COALESCE(mrg1.hyb_x_clickid,					hyb2.hyb_x_clickid)						AS hyb_x_clickid,
+
+		ROW_NUMBER() OVER(PARTITION BY hyb_router_log_id ORDER BY mrg1.hyb_id ASC, hyb2.hyb_id ASC) AS ith_router_log_id,
+		ARRAY_JOIN(honly_uuids, ', ') AS honly_uuids,
+		honly_revenue
+	FROM
+		mrg1
+		LEFT JOIN dat_hyb hyb2	ON mrg1.hyb_id IS NULL -- only join cases where we didn't already find a match via x_clickid
+									AND mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+									AND hyb2.hyb_id > mkt_id
+									AND hyb2.hyb_x_clickid IS NULL
+									AND hyb2.hyb_data_email = mkt_data_email
+									AND mkt_trk_private = element_at(split(hyb2.hyb_trk_private, ':'), -1)
+		LEFT JOIN honly ON honly.honly_origin_log_id = mrg1.hyb_router_log_id
 )
 
 SELECT
@@ -463,25 +625,21 @@ SELECT
 	bid.request_date					bid_request_dt,
 	bid.data_tz							bid_data_tz,
 
+	mrg.*,
 	dim_affiliate_mkt.name				mkt_affiliate,
 	dim_affiliate_mkt.client_id			mkt_client_id,
 	dim_affiliate_hyb.name				hyb_affiliate,
 	dim_affiliate_hyb.client_id			hyb_client_id,
-	dim_tracking_code_mkt.public		mkt_trk_public,
-	dim_tracking_code_mkt.private		mkt_trk_private,
-	dim_tracking_code_hyb.public		hyb_trk_public,
-	dim_tracking_code_hyb.private		hyb_trk_private,
 
-	mrg.*,
 	ROW_NUMBER() OVER(PARTITION BY mrg.mkt_id ORDER BY mrg.hyb_id ASC) AS ith_mkt_dup,
-	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup
+	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup,
+	ROW_NUMBER() OVER(PARTITION BY mrg.hyb_id ORDER BY mrg.hyb_cnv_id ASC) AS ith_hyb_dup,
+	
+	date_diff('second', mrg.mkt_app_dt, bid.request_date)   t_mkt_to_bid,       -- BETWEEN -30 AND 180
+	mrg.mkt_payout - bid.bid_price_dollars                  bid_price_error     -- BETWEEN -0.02 AND 0.02
 FROM
 	mrg
 	LEFT JOIN bid	ON bid.uuid = mrg.mkt_client_application_id
-						AND mrg.mkt_campaign_id IS NOT NULL
-						AND date_diff('second', mrg.mkt_app_dt, bid.request_date) BETWEEN -30 AND 120
-						AND mrg.mkt_payout - bid.bid_price_dollars BETWEEN -0.02 AND 0.02
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_mkt			ON dim_affiliate_mkt.id = mkt_affiliate_id
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate dim_affiliate_hyb			ON dim_affiliate_hyb.id = hyb_affiliate_id
-	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code dim_tracking_code_mkt	ON dim_tracking_code_mkt.id = mkt_tracking_code_id
-	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code dim_tracking_code_hyb	ON dim_tracking_code_hyb.id = hyb_tracking_code_id
+					AND mrg.mkt_cnv_status IN (4, 5)
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate		dim_affiliate_mkt		ON dim_affiliate_mkt.id = mkt_affiliate_id
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate		dim_affiliate_hyb		ON dim_affiliate_hyb.id = hyb_affiliate_id
