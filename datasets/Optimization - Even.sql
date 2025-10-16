@@ -1,6 +1,6 @@
-/* Optimization - Even - v0.0.3
+/* Optimization - Even - v0.0.4
 *	Cesar
-*	2025-10-13
+*	2025-10-14
 */
 
 WITH
@@ -18,13 +18,13 @@ utc_sieve AS (
 			CAST(TIMESTAMP '2025-09-27 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
 			*/
 			
-			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
-				CAST(date_add('day',   -8, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-				CAST(date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
+			IF (NOW() > TIMESTAMP '2025-10-14 17:10:00 US/Pacific',
+				CAST(date_add('day', -3,	date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+				CAST(date_add('day', -30,	date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
 			),
-			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
-				CAST(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-				CAST(date_add('day',   -7, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
+			IF (NOW() > TIMESTAMP '2025-10-14 17:10:00 US/Pacific',
+				CAST(date_add('second', -1,	date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
+				CAST(date_add('day', -2,	date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
 			),
 			
 			INTERVAL '1' HOUR
@@ -106,14 +106,14 @@ dispo AS (
 		FROM (
 			SELECT
 				TRY(CAST(
-							with_timezone(
-								CAST(COALESCE(data_attributed_date, data_request_date) AS timestamp),
-								COALESCE(file_meta_data_timezone_data, 'UTC')	-- falling back to UTC where data_tz is unknown
-							) AT TIME ZONE 'UTC' AS TIMESTAMP
-						))																			AS request_date,
+					with_timezone(
+						CAST(COALESCE(data_attributed_date, data_request_date) AS timestamp),
+						COALESCE(file_meta_data_timezone_data, 'UTC')	-- falling back to UTC where data_tz is unknown
+					) AT TIME ZONE 'UTC' AS TIMESTAMP
+				))																					AS request_date,
 				COALESCE(data_lead_uuid, data_leadid)												AS uuid,
 				data_demand_sub_account_name_associated_with_a_payout								AS demand_sub_account_name_associated_with_a_payout,
-				from_base(data_clicks, 10)															AS clicks,
+				try(from_base(data_clicks, 10))														AS clicks,
 				CAST(regexp_extract(data_total_payout, '([0-9]+(\.[0-9]+)?)', 1) AS decimal(12,4))	AS total_payout,
 				ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
 			FROM
@@ -122,9 +122,7 @@ dispo AS (
 					year = yr AND month = mo AND day = dy
 				)
 			WHERE
-				date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-					>= date_add('day', -2, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				AND REGEXP_LIKE(file_name, '2LM_SubID')
+				REGEXP_LIKE(file_name, '2LM_SubID')
 				AND partner_id = 28
 		) q
 		WHERE
@@ -155,9 +153,9 @@ grouped_partner AS (
 	SELECT
 		uuid,
 		ARRAY_AGG(DISTINCT demand_sub_account_name_associated_with_a_payout) AS demand_sub_account_name_associated_with_a_payout,
-		SUM(clicks)						AS total_clicks,
+		SUM(clicks)							AS total_clicks,
 		SUM(total_payout)					AS total_payout,
-		IF(SUM(total_payout) > 0, 1, 0)	AS clicks
+		IF(SUM(total_payout) > 0, 1, 0)		AS clicks
 	FROM
 		dispo
 	GROUP BY 1
@@ -209,13 +207,15 @@ declined_report AS (
 		engagement_tier_name,
 		engagement_tier_number,
 		engagement_name,
+		--
 		engagement_description,
 		affiliate_campaign_id,
-		SUM(raw_t0) as raw_t0,
-		SUM(j1_raw_t0) as j1_raw_t0,
-		SUM(web_lead_t0) as web_lead_t0,
-		SUM(lead_sold_t0) as lead_sold_t0,
-		SUM(gross_revenue_t0) as gross_revenue_t0,
+
+		SUM(raw_t0)					AS raw_t0,
+		SUM(j1_raw_t0)				AS j1_raw_t0,
+		SUM(web_lead_t0)			AS web_lead_t0,
+		SUM(lead_sold_t0)			AS lead_sold_t0,
+		SUM(gross_revenue_t0)		AS gross_revenue_t0,
 		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number = 1)					AS gross_revenue_t1,
 		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number = 2)					AS gross_revenue_t2,
 		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number = 3)					AS gross_revenue_t3,
@@ -224,9 +224,7 @@ declined_report AS (
 		SUM(web_lead_t0)		FILTER (WHERE engagement_tier_number = 1)					AS t1_leads,
 		SUM(lead_sold_t0)		FILTER (WHERE engagement_tier_number = 1)					AS t1_sold,
 		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number IN (2, 3, 130))		AS t2_t3_t130_rev,
-		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number IN (2, 3, 11, 130))	AS t2_t3_t11_t130_rev,
-		SUM(COALESCE(web_lead_t0, 0) - COALESCE(lead_sold_t0, 0))
-										FILTER (WHERE engagement_tier_number = 1)					AS decline_impressions
+		SUM(gross_revenue_t0)	FILTER (WHERE engagement_tier_number IN (2, 3, 11, 130))	AS t2_t3_t11_t130_rev
 	FROM
 		raw_decline_report
 	GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12
@@ -235,11 +233,11 @@ decline_epi_df AS (
 	SELECT
 		affiliate_id,
 		affiliate_campaign_id,
-		date(date_full)				AS date,
+		date(date_full)					AS date,
 		campaign_name					AS epcvip_campaign_name,
-		SUM(decline_impressions)		AS decline_impressions,
-		SUM(t2_t3_t11_t130_rev)		AS t2_t3_t11_t130_rev,
-		SUM(t2_t3_t130_rev)			AS t2_t3_t130_rev
+		sum(t1_leads) - sum(t1_sold)	AS decline_impressions,
+		SUM(t2_t3_t11_t130_rev)			AS t2_t3_t11_t130_rev,
+		SUM(t2_t3_t130_rev)				AS t2_t3_t130_rev
 	FROM
 		declined_report
 	GROUP BY 1,2,3,4
@@ -267,6 +265,37 @@ dois AS (
 				response_time,
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM
+				dois_prod_processed_parquet.conversion
+				JOIN utc_sieve ON (
+					year = yr AND month = mo AND day = dy AND hour = hr
+				)
+			WHERE
+				-- date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				-- 	BETWEEN (SELECT MIN(request_date) FROM dispo) AT TIME ZONE 'UTC'
+				-- 		AND (SELECT MAX(request_date) FROM dispo) AT TIME ZONE 'UTC'
+				partner_id IN (28)
+				AND campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(dim_campaign.name, '(?i)Fiona'))
+		) q
+		WHERE row_number = 1
+	),
+	cnv_f AS (
+		SELECT *
+		FROM (
+			SELECT
+				created_at,
+				funded_at,
+				application_id,
+				partner_id,
+				campaign_id,
+				integration_id,
+				campaign_payout_rule_id,
+				price,
+				price_adjustment,
+				payout,
+				boosted,
+				response_time,
+				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
+			FROM
 				dois_prod_processed_parquet.conversion_funded
 				JOIN utc_sieve ON (
 					year = yr AND month = mo AND day = dy AND hour = hr
@@ -276,7 +305,7 @@ dois AS (
 				-- 	BETWEEN (SELECT MIN(request_date) FROM dispo) AT TIME ZONE 'UTC'
 				-- 		AND (SELECT MAX(request_date) FROM dispo) AT TIME ZONE 'UTC'
 				partner_id IN (28)
-				AND campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(dim_campaign.name, 'Fiona'))
+				AND campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign WHERE REGEXP_LIKE(dim_campaign.name, '(?i)Fiona'))
 		) q
 		WHERE row_number = 1
 	),
@@ -290,9 +319,10 @@ dois AS (
 				affiliate_id,
 				tracking_code_id,
 				site_id,
+
 				data_state,
-				flags_min_price,
-				data_client_affiliate_campaign_id	AS affiliate_campaign_id,
+				CAST(flags_min_price AS DECIMAL(12,2))	AS flags_min_price,
+				data_client_affiliate_campaign_id		AS affiliate_campaign_id,
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.application_normalized a
@@ -301,10 +331,10 @@ dois AS (
 					UNION
 					SELECT DISTINCT date_trunc('hour', date_add('DAY', -1, created_at)) dt FROM cnv
 				) sieve ON (
-						a.year =    date_format(sieve.dt, '%Y') AND
-						a.month =   date_format(sieve.dt, '%m') AND
-						a.day =     date_format(sieve.dt, '%d') AND
-						a.hour =    date_format(sieve.dt, '%H')
+						a.year =	date_format(sieve.dt, '%Y') AND
+						a.month =	date_format(sieve.dt, '%m') AND
+						a.day =		date_format(sieve.dt, '%d') AND
+						a.hour =	date_format(sieve.dt, '%H')
 					)
 			WHERE
 				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
@@ -313,8 +343,47 @@ dois AS (
 		) q
 		WHERE row_number = 1
 	),
-	
-	cnv_enriched AS (
+	out_cnv AS (
+		SELECT
+			app.created_at						AS data_dt,
+
+			app.created_at						AS app_dt,
+			cnv.created_at						AS cnv_dt,
+			cnv.funded_at						AS fnd_dt,
+			app.id								AS app_id,
+			app.uuid							AS app_uuid,
+			app.affiliate_id,
+			app.site_id,
+			app.data_state,
+			app.flags_min_price,
+			app.affiliate_campaign_id,
+			cnv.partner_id,
+			cnv.campaign_id,
+			cnv.integration_id,
+			cnv.campaign_payout_rule_id,
+			cnv.boosted							AS cnv_boosted,
+
+			cnv.response_time					AS cnv_response_time,
+			1									AS app_ct,
+			if(cnv.created_at IS NULL, 0, 1)	AS cnv_ct,
+			if(
+				cnv.funded_at IS NOT NULL
+				AND
+				date(app.created_at AT TIME ZONE 'US/Pacific') = date(cnv.funded_at AT TIME ZONE 'US/Pacific'),
+				1, 0
+			)									AS fnd_ct,
+			if(
+				cnv.funded_at IS NOT NULL
+				AND
+				date(app.created_at AT TIME ZONE 'US/Pacific') = date(cnv.funded_at AT TIME ZONE 'US/Pacific'),
+				cnv.price + cnv.price_adjustment, 0
+			)									AS cnv_rev,
+			cnv.payout							AS cnv_payout
+		FROM
+			app
+			JOIN cnv ON cnv.application_id = app.id
+	),
+	out_cnv_f AS (
 		SELECT
 			cnv.funded_at						AS data_dt,
 
@@ -333,53 +402,25 @@ dois AS (
 			cnv.integration_id,
 			cnv.campaign_payout_rule_id,
 			cnv.boosted							AS cnv_boosted,
-			cnv.response_time					AS cnv_response_time,
-			cnv.price + cnv.price_adjustment	AS cnv_rev,
-			cnv.payout							AS cnv_payout,
 
-			if(
-				date(app.created_at AT TIME ZONE 'US/Pacific') = date(cnv.funded_at AT TIME ZONE 'US/Pacific'),
-				1, 0
-			)									AS app_ct,
-			1									AS cnv_ct
-		FROM
-			cnv
-			LEFT JOIN app ON app.id = cnv.application_id
-	),
-	apps_wo_conversion AS (
-		SELECT
-			app.created_at						AS data_dt,
-
-			app.created_at						AS app_dt,
-			NULL								AS cnv_dt,
-			NULL								AS fnd_dt,
-			app.id								AS app_id,
-			app.uuid							AS app_uuid,
-			app.affiliate_id,
-			app.site_id,
-			app.data_state,
-			app.flags_min_price,
-			app.affiliate_campaign_id,
-			NULL								AS partner_id,
-			NULL								AS campaign_id,
-			NULL								AS integration_id,
-			NULL								AS campaign_payout_rule_id,
-			NULL								AS cnv_boosted,
 			NULL								AS cnv_response_time,
-			NULL								AS cnv_rev,
-			NULL								AS cnv_payout,
-
-			1									AS app_ct,
-			NULL								AS cnv_ct
+			NULL								AS app_ct,
+			NULL								AS cnv_ct,
+			1									AS fnd_ct,
+			cnv.price + cnv.price_adjustment	AS cnv_rev,
+			cnv.payout							AS cnv_payout
 		FROM
-			app
+			cnv_f cnv
+			LEFT JOIN app ON app.id = cnv.application_id
 		WHERE
-			app.id NOT IN (SELECT id FROM cnv_enriched WHERE app_ct = 1)
+			app.id NOT IN (SELECT c.app_id FROM out_cnv c WHERE c.fnd_ct = 1)
 	)
 
-	SELECT * FROM cnv_enriched
+	-- every application in period
+	SELECT * FROM out_cnv
+	-- and everything that funded in period (already excludes what funded in out_cnv)
 	UNION
-	SELECT * FROM apps_wo_conversion
+	SELECT * FROM out_cnv_f
 ),
 dat AS (
 	SELECT
@@ -392,11 +433,12 @@ dat AS (
 		dois.data_state,
 		dois.flags_min_price			AS min_price,
 		dois.affiliate_id,
-		  dim_affiliate.private			AS aff_private,
-		  dim_affiliate.name			AS affiliate_name,
-		  dim_affiliate.tier_name		AS affiliate_tier,
-		  dim_affiliate.is_ppc			AS aff_is_ppc,
-		  dim_affiliate.manager			AS aff_manager,
+		dim_affiliate.private			AS aff_private,
+		dim_affiliate.public			AS aff_public,
+		dim_affiliate.name			AS affiliate_name,
+		dim_affiliate.tier_name		AS affiliate_tier,
+		dim_affiliate.is_ppc			AS aff_is_ppc,
+		dim_affiliate.manager			AS aff_manager,
 		dois.affiliate_campaign_id,
 		dois.partner_id,
 		dois.campaign_id,
@@ -404,13 +446,14 @@ dat AS (
 		dois.cnv_response_time,
 		dois.cnv_rev,
 		dois.cnv_payout,
-		  dim_campaign.name				AS campaign_name,
-		  dim_partner.name				AS partner_name,
-		  dim_site.url					AS site_url,
-		  dim_site.domain				AS site_domain,
-		  prule.rate					AS payout_rate,
+		dim_campaign.name				AS campaign_name,
+		dim_partner.name				AS partner_name,
+		dim_site.url					AS site_url,
+		dim_site.domain				AS site_domain,
+		prule.rate					AS payout_rate,
 		dois.app_ct,
 		dois.cnv_ct,
+		dois.fnd_ct,
 
 		gp.demand_sub_account_name_associated_with_a_payout,
 		gp.total_clicks,
@@ -431,12 +474,14 @@ dat AS (
 					AND dois.cnv_dt >= prule.dt_start
 					AND COALESCE(dois.cnv_dt < prule.dt_end, TRUE)
 				)
-		LEFT JOIN grouped_partner gp		ON dois.app_uuid =				gp.uuid
-		LEFT JOIN campaign_name_mapping m	ON m.affiliate_id =				from_base(dim_affiliate.private, 10)
-													AND m.affiliate_campaign_id =	from_base(dois.affiliate_campaign_id, 10)
-		LEFT JOIN decline_epi_df e			ON e.affiliate_id =				from_base(dim_affiliate.private, 10)
-													AND e.affiliate_campaign_id =	from_base(dois.affiliate_campaign_id, 10)
-													AND e.date =					date(dois.app_dt)
+		LEFT JOIN grouped_partner gp		ON dois.app_uuid = gp.uuid
+												AND dois.app_ct = 1
+		LEFT JOIN campaign_name_mapping m	ON m.affiliate_id =					try(from_base(dim_affiliate.private, 10))
+												AND m.affiliate_campaign_id =	try(from_base(dois.affiliate_campaign_id, 10))
+		LEFT JOIN decline_epi_df e			ON e.affiliate_id =					try(from_base(dim_affiliate.private, 10))
+												AND e.affiliate_campaign_id =	try(from_base(dois.affiliate_campaign_id, 10))
+												AND e.date =					date(dois.app_dt)
+												AND dois.app_ct = 1
 )
 /* Aggregate the optimization report */
 SELECT
@@ -450,7 +495,9 @@ SELECT
 	dat.min_price,
 	dat.affiliate_id,
 	dat.aff_private,
-/**/dat.affiliate_name,
+	--
+	dat.aff_public,
+	dat.affiliate_name,
 	dat.affiliate_tier,
 	dat.aff_is_ppc,
 	dat.aff_manager,
@@ -459,23 +506,29 @@ SELECT
 	dat.campaign_id,
 	dat.cnv_boosted,
 	dat.campaign_name,
+	--
 	dat.partner_name,
-/**/dat.site_url,
+	dat.site_url,
 	dat.site_domain,
 	dat.epcvip_campaign_name,
-	SUM(total_payout)				AS total_payout,
-	SUM(total_clicks)				AS total_clicks,
-	SUM(clicks)						AS clicks,
+
+	-- DOIS
 	SUM(cnv_rev)					AS cnv_rev,
 	SUM(cnv_payout)					AS cnv_payout,
 	SUM(payout_rate)				AS payout_rate,
 	SUM(app_ct)						AS app_ct,
 	SUM(cnv_ct)						AS cnv_ct,
+	SUM(fnd_ct)						AS fnd_ct,
 	COUNT(*)						AS ct,
 	AVG(cnv_response_time)			AS avg_response_time,
-	SUM(dat.decline_impressions)	AS decline_impressions,
-	SUM(dat.t2_t3_t11_t130_rev)	AS t2_t3_t11_t130_rev,
-	SUM(dat.t2_t3_t130_rev)		AS t2_t3_t130_rev
+
+	-- GP
+	SUM(total_payout)				AS total_payout,
+	SUM(total_clicks)				AS total_clicks,
+	SUM(clicks)						AS clicks,
+	SUM(decline_impressions)		AS decline_impressions,
+	SUM(t2_t3_t11_t130_rev)			AS t2_t3_t11_t130_rev,
+	SUM(t2_t3_t130_rev)				AS t2_t3_t130_rev
 FROM
 	dat
-GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23
+GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24
