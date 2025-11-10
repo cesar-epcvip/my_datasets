@@ -1,28 +1,28 @@
-/* funded_summary - v0.11.9 - 2025-10-08
+/* funded_summary - v0.12.0 - 2025-10-30
 * Cesar
 */
 
 WITH
 aff_meta AS (
-    SELECT
-        a.id,
-        a.private,
-        a.public,
-        a.name,
-        a.tier,
-        a.status,
-        a.client_id,
-        REGEXP_LIKE(m.manager, '(?i)art barov|adam shapira|james yum|george beridze|michael elias') AS is_ppc,
-        m.manager
-    FROM dois_prod_curated_parquet.dim_affiliate a
-        LEFT JOIN (
-            SELECT
-                CAST(affiliate_id AS VARCHAR) AS aff_private_id,
-                CONCAT(amd.first_name, ' ', amd.last_name) AS manager
-            FROM
-                traffic_router_prod_curated_iceberg.epcvip_account_managers amd
-                JOIN traffic_router_prod_curated_iceberg.affiliates afd on amd.id = afd.manager_id
-        ) m ON m.aff_private_id = a.private
+	SELECT
+		a.id,
+		a.private,
+		a.public,
+		a.name,
+		a.tier,
+		a.status,
+		a.client_id,
+		REGEXP_LIKE(m.manager, '(?i)art barov|adam shapira|james yum|george beridze|michael elias') AS is_ppc,
+		m.manager
+	FROM dois_prod_curated_parquet.dim_affiliate a
+		LEFT JOIN (
+			SELECT
+				CAST(affiliate_id AS VARCHAR) AS aff_private_id,
+				CONCAT(amd.first_name, ' ', amd.last_name) AS manager
+			FROM
+				traffic_router_prod_curated_iceberg.epcvip_account_managers amd
+				JOIN traffic_router_prod_curated_iceberg.affiliates afd on amd.id = afd.manager_id
+		) m ON m.aff_private_id = a.private
 ),
 /* construct a payrule timeline */
 prule AS (
@@ -74,13 +74,13 @@ tcb AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -124,13 +124,13 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -150,13 +150,13 @@ tr_log AS (
 	WHERE
 		(
 			(
-				NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+				NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 				AND creation_ts
 					>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+				NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 				AND creation_ts
-					>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			)
 		)
 ),
@@ -184,13 +184,13 @@ disp AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -225,6 +225,11 @@ app AS (
 			flags_ping_tree_processor_version					AS pt_processor_version,
 			flags_ping_tree_processor_weight					AS pt_processor_weight,
 
+			/* lookup info */
+			json_extract_scalar(data_client_application_lookup_context, '$[0]') AS client_application_lookup_context,
+			flags_ping_tree_lookup_processor_successful_lookup_service_id		AS ptlp_successful_lookup_service_id,
+			flags_ping_tree_lookup_processor_model_version						AS ptlp_model_version,
+			flags_ping_tree_lookup_processor_status_name						AS ptlp_status_name,
 
 			/* demographics */
 			data_first_name,
@@ -282,13 +287,13 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND id IN (SELECT application_id FROM cnv)
@@ -309,13 +314,13 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-13 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND request_id IN (SELECT request_id FROM app)
@@ -364,6 +369,10 @@ SELECT
 	app.anura_flags_rule_sets,
 	app.pt_processor_version,
 	app.pt_processor_weight,
+	app.client_application_lookup_context,
+	app.ptlp_successful_lookup_service_id,
+	app.ptlp_model_version,
+	app.ptlp_status_name,
 	app.data_first_name,
 	app.data_last_name,
 	app.data_dob,
