@@ -1,4 +1,4 @@
-/* Block Condition Tracking - v1.1.0 - 2025-07-18
+/* Block Condition Tracking - v1.1.1 - 2025-07-29
  *  Cesar
  */
 WITH
@@ -208,7 +208,52 @@ curr AS (
 	FROM
 		curr
 		CROSS JOIN unnest(condition_list) as t(current)
+),
+
+/* volume data */
+cpg_vol AS (
+	SELECT
+		campaign_id,
+
+		SUM(num_conversions
+			* CAST(
+				with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
+				> date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+				AS INTEGER
+			)
+		)						AS cnv_p7D,
+		SUM(num_conversions)	AS cnv_p30D,
+		SUM(total_revenue)		AS rev_p30D
+	FROM dois_prod_curated_parquet.mtx_conversion_campaign
+	WHERE
+		timezone = 'US_Pacific'
+		AND with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
+			BETWEEN date_add('day', -31, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+				AND date_add('day',  -1, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+	GROUP BY 1
+),
+par_vol AS (
+	SELECT
+		partner_id,
+
+		SUM(num_conversions
+			* CAST(
+				with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
+				> date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+				AS INTEGER
+			)
+		)						AS cnv_p7D,
+		SUM(num_conversions)	AS cnv_p30D,
+		SUM(total_revenue)		AS rev_p30D
+	FROM dois_prod_curated_parquet.mtx_conversion_partner
+	WHERE
+		timezone = 'US_Pacific'
+		AND with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
+			BETWEEN date_add('day', -31, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+				AND date_add('day',  -1, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+	GROUP BY 1
 )
+
 
 /* attach metadata */
 SELECT
@@ -216,7 +261,15 @@ SELECT
 	dim_campaign.name AS campaign,
 	COALESCE(dim_campaign.status, dim_partner.status) AS campaign_status,
 	dat.*,
-	COALESCE(aff_prv.name, aff_pub.name) AS affiliate
+	COALESCE(aff_prv.name, aff_pub.name, aff_trk.name) AS affiliate,
+	COALESCE(aff_prv.private, aff_pub.private, aff_trk.private) AS affiliate_private_id,
+
+	par_vol.cnv_p7D		AS par_cnv_p7D,
+	par_vol.cnv_p30D	AS par_cnv_p30D,
+	par_vol.rev_p30D	AS par_rev_p30D,
+	cpg_vol.cnv_p7D		AS cpg_cnv_p7D,
+	cpg_vol.cnv_p30D	AS cpg_cnv_p30D,
+	cpg_vol.rev_p30D	AS cpg_rev_p30D
 FROM
 	(
 		/* all together now*/
@@ -224,11 +277,15 @@ FROM
 		UNION	SELECT * FROM adds
 		UNION	SELECT * FROM removes 
 	) dat
-	LEFT JOIN dois_prod_curated_parquet.dim_partner		ON (dim_partner.id = dat.partner_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_campaign	ON (dim_campaign.id = dat.campaign_id)
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate aff_prv ON (dat.condition_target = 'private_affiliate'
-																AND COALESCE(dat.current, dat.adds, dat.removes) = aff_prv.private
-															)
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate aff_pub ON (dat.condition_target = 'public_affiliate'
-																AND COALESCE(dat.current, dat.adds, dat.removes) = CAST(aff_pub.public AS varchar)
-															)
+	-- names
+	LEFT JOIN dois_prod_curated_parquet.dim_partner					ON (dim_partner.id = dat.partner_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_campaign				ON (dim_campaign.id = dat.campaign_id)
+	-- volume history
+	LEFT JOIN par_vol												ON (dat.condition_level = 'partner'		AND par_vol.partner_id = dat.partner_id)
+	LEFT JOIN cpg_vol												ON (dat.condition_level = 'campaign'	AND cpg_vol.campaign_id = dat.campaign_id)
+	-- condition metadata
+	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code trk_prv	ON (dat.condition_target = 'private_tracking_code'	AND COALESCE(dat.current, dat.adds, dat.removes) = trk_prv.private)
+	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code trk_pub	ON (dat.condition_target = 'public_tracking_code'	AND COALESCE(dat.current, dat.adds, dat.removes) = CAST(trk_pub.public AS varchar))
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate aff_prv		ON (dat.condition_target = 'private_affiliate'		AND COALESCE(dat.current, dat.adds, dat.removes) = aff_prv.private)
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate aff_pub		ON (dat.condition_target = 'public_affiliate'		AND COALESCE(dat.current, dat.adds, dat.removes) = CAST(aff_pub.public AS varchar))
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate aff_trk		ON (aff_trk.id = COALESCE(trk_prv.affiliate_id, trk_pub.affiliate_id))
