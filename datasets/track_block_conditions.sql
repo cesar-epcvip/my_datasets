@@ -174,7 +174,7 @@ curr AS (
 			cc.status_name AS condition_status,
 			cc.updated_at,
 			DATE(cc.created_at AT TIME ZONE 'US/Pacific') AS date,
-			cast(json_parse(cc.list) AS ARRAY(VARCHAR)) AS condition_list
+			cc.list AS condition_list		-- cast(json_parse(cc.list) AS ARRAY(VARCHAR))
 		FROM
 			dois_prod_curated_parquet.dim_campaign_condition cc
 			JOIN dois_prod_curated_parquet.dim_campaign ON (dim_campaign.id = cc.campaign_id AND dim_campaign.status_name IN ('active', 'inactive'))
