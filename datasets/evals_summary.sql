@@ -1,4 +1,4 @@
-/* evals_summary - v0.0.4 - 2025-07-17
+/* evals_summary - v0.0.5 - 2025-08-01
  *  Cesar
  *
  *	- 2025-06-17 - on fridays at 11pm, query pulls a full week, allowing for a periodic dataset cull
@@ -9,12 +9,16 @@ evals AS (
 		lookup_context,
 		epcvip_campaign_id,
 		adchain_id,
-		campaign_id,
 		affiliate_id,
+
 		ping_tree_id,
-		partner_id,
 		vertical_id,
+		partner_id,
+		campaign_id,
+
 		field,
+		step_name,
+		step_level,
 
 		COALESCE(
 			element_at(split(condition, '\'), -1),
@@ -30,11 +34,13 @@ evals AS (
 				trim(regexp_extract(reason, '(?i)error:(.+)$', 1)),
 				'".+?"', '..'
 			),
-			'(Rate: .+?%\.)|(id: .+?\.)|((?<=Postal code is not valid):.+$)', '..'
+			'(Rate: .+?%\.)|(Id: .+?\.)|((?<=Postal code is not valid):.+$)|((?<=Application has an active bid.)+$)', '..'
 		) AS reason,
 
 		status_name = 'approved'    AS is_approved,
-		to_unixtime(at_timezone(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific'), 'UTC')) AS dt,
+
+		CAST(at_timezone(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific'), 'UTC') AS TIMESTAMP) AS dt,
+		-- from_unixtime(7200 * floor(to_unixtime(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')) / 7200)) AS dt,	/* date_trunc 2-hour periods */
 		
 		element_at(arbitrary(list_uuid), 1)    AS uuid_example,
 		sum(num_evaluation_result)  AS ct
@@ -43,23 +49,26 @@ evals AS (
 	WHERE
 		(
 			(
-				-- periodically update just the past day or so
-				with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
-					>= date_add('hour', -26, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific'))
+				-- periodically update just the past 3 hours or so
+				NOW() > TIMESTAMP '2025-08-01 12:00:00 US/Pacific'
+				AND at_timezone(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific'), 'UTC')
+					-- >= date_add('hour', -24, date_trunc('hour', NOW()))
+					>= date_add('hour', -3, date_trunc('hour', NOW()))
+			) OR (
+				-- first run pulls the past day
+				NOW() <= TIMESTAMP '2025-08-01 12:00:00 US/Pacific'
+				AND at_timezone(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific'), 'UTC')
+					-- >= date_add('day', -5, date_trunc('day', NOW()))
+					>= date_add('hour', -24, date_trunc('hour', NOW()))
 			) OR (
 				-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
 				date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-				AND with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
-					>= date_add('day', -5, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
-			) OR (
-				-- first run pulls the past week
-				NOW() <= TIMESTAMP '2025-07-17 17:00:00 US/Pacific'
-				AND with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific')
-					>= date_add('hour', -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific'))
-					-- >= date_add('day', -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific'))
+				AND minute(NOW()) > 30
+				AND at_timezone(with_timezone(date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H'), 'US/Pacific'), 'UTC')
+					>= date_add('day', -5, date_trunc('day', NOW()))
 			)
 		)
-	GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13
+	GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
 )
 
 SELECT
@@ -72,6 +81,8 @@ SELECT
 	evals.partner_id,
 	evals.vertical_id,
 	evals.field,
+	evals.step_name,
+	evals.step_level,
 	evals.condition,
 	evals.reason,
 	evals.is_approved,
