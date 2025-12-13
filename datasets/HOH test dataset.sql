@@ -1,4 +1,4 @@
-/* HOH test dataset - v0.1.16 - 2025-07-28
+/* HOH test dataset - v0.1.18 - 2025-09-16
  *  Cesar
  */
 WITH
@@ -26,6 +26,7 @@ prule_timeline AS (
 			id,
 			campaign_id,
 			updated_at,
+			created_at,
 			type_name,
 			rate,
 			rate_type,
@@ -45,11 +46,11 @@ prule_timeline AS (
 		p1.has_fund_settings,
 		p1.fund_rate,
 		p1.fund_rate_type,
-		p1.updated_at AS dt_start,
+		if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
 		p2.updated_at AS dt_end
 	FROM
 		prule p1
-		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number + 1)
+		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
 
 app AS (
@@ -84,10 +85,10 @@ app AS (
 			) AS original_application_id,
 
 			CAST(COALESCE(
-			    flags_ping_tree_tiers_static_sort_algorithm_exploration,
-			    json_extract_scalar(flags_ping_tree_tiers, '$[0].static_sort_algorithm_exploration'),
+				flags_ping_tree_tiers_static_sort_algorithm_exploration,
+				json_extract_scalar(flags_ping_tree_tiers, '$[0].static_sort_algorithm_exploration'),
 				'false'
-			    ) AS boolean) AS flag_static_sort_algorithm_exploration,
+				) AS boolean) AS flag_static_sort_algorithm_exploration,
 			flags_dupes_last_1d,
 
 			ROW_NUMBER() OVER (partition BY id ORDER BY updated_at DESC) AS row_number
@@ -96,15 +97,15 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -15, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -140,15 +141,15 @@ tr_log AS (
 	WHERE
 		(
 			(
-				NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+				NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 				AND creation_ts
 					>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			) OR (
-				NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+				NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 				AND creation_ts
 					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
 					-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+					BETWEEN date_add('day', -15, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 						AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 			)
 		)
@@ -167,15 +168,15 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -15, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -211,15 +212,15 @@ att AS (
 		WHERE
 			(
 				(
-					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -15, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -243,6 +244,7 @@ cnv AS (
 			application_id,
 			campaign_payout_rule_id,
 			price + price_adjustment AS rev,
+			payout,
 			redirect_status,
 			evaluate_redirect,
 			redirected_at,
@@ -255,13 +257,13 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -15, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -287,11 +289,11 @@ disp AS (
 		WHERE
 			(
 				(
-					NOW() >= TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() >= TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('hour', -187, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() < TIMESTAMP '2025-09-15 10:42:00 US/Pacific'
+					NOW() < TIMESTAMP '2025-09-16 14:05:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
 						>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
@@ -400,6 +402,7 @@ FROM (
 
 		cnv.campaign_id				AS cnv_campaign_id,
 		cnv.rev,
+		cnv.payout,
 		cnv.redirect_status			AS cnv_redirect_status,
 		cnv.evaluate_redirect		AS cnv_evaluate_redirect,
 		cnv.redirected_at			AS cnv_redirected_at,
@@ -408,7 +411,7 @@ FROM (
 		cnv.boosted					AS cnv_boosted,
 		IF(cnv.row_number IS NULL,
 			NULL,
-			ROW_NUMBER() OVER(PARTITION BY app.id, cnv.row_number ORDER BY cnv.boosted DESC, cnv.created_at ASC)
+			ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.id ASC)
 		) AS boost_idx,
 
 		cnv.payrule					AS cnv_payrule,
