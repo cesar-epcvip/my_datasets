@@ -14,21 +14,19 @@ utc_sieve AS (
 	FROM UNNEST(
 		SEQUENCE(
 			/*
-			CAST(TIMESTAMP '2025-09-26 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
-			CAST(TIMESTAMP '2025-09-26 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
+			CAST(TIMESTAMP '2025-09-24 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
+			CAST(TIMESTAMP '2025-09-27 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
 			*/
-			/*
-			CAST(date_add('day',	-5, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-			CAST(date_add('day',	-4, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-			*/
-			IF (NOW() > TIMESTAMP '2025-10-08 21:30:00 US/Pacific',
+			
+			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
 				CAST(date_add('day',   -14, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
 				CAST(date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
 			),
-			IF (NOW() > TIMESTAMP '2025-10-08 21:30:00 US/Pacific',
+			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
 				CAST(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
 				CAST(date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
 			),
+			
 			INTERVAL '1' HOUR
 		)
 	) AS t(dt)
@@ -116,8 +114,10 @@ bid AS (
 		WHERE
 			row_number = 1
 			AND request_date
-				BETWEEN (SELECT LEAST(with_timezone(date_add('day', 28, min(dt)), 'UTC'), date_add('day',   -3, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC') FROM utc_sieve)
-					AND (SELECT with_timezone(date_add('day', 28, max(dt)), 'UTC') FROM utc_sieve)
+				-- BETWEEN (SELECT LEAST(with_timezone(date_add('day', 28, min(dt)), 'UTC'), date_add('day',   -3, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC') FROM utc_sieve)
+				-- 	AND (SELECT with_timezone(date_add('day', 28, max(dt)), 'UTC') FROM utc_sieve)
+				BETWEEN (SELECT min(dt) FROM utc_sieve)
+					AND (SELECT max(dt) FROM utc_sieve)
 	)
 	SELECT *
 	FROM (
@@ -346,167 +346,170 @@ dat AS (
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
 		LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON tr_camp.campaign_id = tr_eng.campaign_id
 ),
-dat_mkt AS (
-	SELECT
-		mkt.id								mkt_id,
-		mkt.uuid							mkt_uuid,
-		mkt.app_status						mkt_app_status,
-		mkt.request_id						mkt_request_id,
-		mkt.app_dt							mkt_app_dt,
-		mkt.vertical_id						mkt_vertical_id,
-		mkt.affiliate_id					mkt_affiliate_id,
-		mkt.tracking_code_id				mkt_tracking_code_id,
-		mkt.trk_public						mkt_trk_public,
-		mkt.trk_private						mkt_trk_private,
-		mkt.ping_tree_id					mkt_ping_tree_id,
-		mkt.ping_tree						mkt_ping_tree,
-		mkt.client_affiliate_campaign_id	mkt_client_affiliate_campaign_id,
-		mkt.client_application_id			mkt_client_application_id,
-		mkt.client_reference_id				mkt_client_reference_id,
-		mkt.tr_engagement_tier				mkt_tr_engagement_tier,
-		mkt.tr_engagement					mkt_tr_engagement,
-		mkt.tr_campaign						mkt_tr_campaign,
-		mkt.keywords						mkt_keywords,
-		-- cnv
-		mkt.cnv_status						mkt_cnv_status,
-		mkt.cnv_vertical_id					mkt_cnv_vertical_id,
-		mkt.partner_id						mkt_partner_id,
-		mkt.partner							mkt_partner,
-		mkt.campaign_id						mkt_campaign_id,
-		mkt.campaign						mkt_campaign,
-		mkt.rev								mkt_revenue,
-		mkt.payout							mkt_payout,
-		mkt.redirect_status					mkt_redirect_status,
-		mkt.payrule							mkt_payrule,
-		-- demo
-		mkt.data_email						mkt_data_email,
-		mkt.data_dob						mkt_data_dob,
-		mkt.data_state						mkt_data_state,
-		mkt.data_NMI						mkt_data_NMI,
-		mkt.data_RLA						mkt_data_RLA,
-		mkt.data_bank_account_type			mkt_data_bank_account_type,
-		mkt.data_credit_score				mkt_data_credit_score,
-		mkt.data_home_owner					mkt_data_home_owner,
-		mkt.data_income_type				mkt_data_income_type,
-		mkt.data_loan_reason				mkt_data_loan_reason
-	FROM
-		dat mkt
-	WHERE
-		vertical_id = 20
-),
-dat_hyb AS (
-	SELECT
-		hyb.id								hyb_id,
-		hyb.uuid							hyb_uuid,
-		hyb.router_log_id					hyb_router_log_id,
-		hyb.app_status						hyb_app_status,
-		hyb.request_id						hyb_request_id,
-		hyb.app_dt							hyb_app_dt,
-		hyb.vertical_id						hyb_vertical_id,
-		hyb.affiliate_id					hyb_affiliate_id,
-		hyb.tracking_code_id				hyb_tracking_code_id,
-		hyb.trk_public						hyb_trk_public,
-		hyb.trk_private						hyb_trk_private,
-		hyb.ping_tree_id					hyb_ping_tree_id,
-		hyb.ping_tree						hyb_ping_tree,
-		hyb.client_affiliate_campaign_id	hyb_client_affiliate_campaign_id,
-		hyb.client_application_id			hyb_client_application_id,
-		hyb.client_reference_id				hyb_client_reference_id,
-		hyb.tr_engagement_tier				hyb_tr_engagement_tier,
-		hyb.tr_engagement					hyb_tr_engagement,
-		hyb.tr_campaign						hyb_tr_campaign,
-		hyb.min_price						hyb_min_price,
-		-- cnv
-		hyb.cnv_id							hyb_cnv_id,
-		hyb.cnv_dt							hyb_cnv_dt,
-		hyb.ith_cnv							hyb_ith_cnv,
-		hyb.funded_at						hyb_funded_at,
-		hyb.cnv_vertical_id					hyb_cnv_vertical_id,
-		hyb.partner_id						hyb_partner_id,
-		hyb.partner							hyb_partner,
-		hyb.campaign_id						hyb_campaign_id,
-		hyb.campaign						hyb_campaign,
-		hyb.rev								hyb_revenue,
-		hyb.boosted							hyb_boosted,
-		hyb.payout							hyb_payout,
-		hyb.redirect_status					hyb_redirect_status,
-		hyb.payrule							hyb_payrule,
-		-- demo
-		hyb.data_email						hyb_data_email,
-		hyb.data_dob						hyb_data_dob,
-		hyb.data_state						hyb_data_state,
-		hyb.data_NMI						hyb_data_NMI,
-		hyb.data_RLA						hyb_data_RLA,
-		hyb.data_bank_account_type			hyb_data_bank_account_type,
-		hyb.data_credit_score				hyb_data_credit_score,
-		hyb.data_home_owner					hyb_data_home_owner,
-		hyb.data_income_type				hyb_data_income_type,
-		hyb.data_loan_reason				hyb_data_loan_reason,
-
-		hyb.x_clickid						hyb_x_clickid
-	FROM
-		dat hyb
-	WHERE
-		vertical_id NOT IN (20, 23)
-),
-honly AS (
-	WITH
-	tr_log AS (
-		SELECT
-			rl.router_log_id,
-			MAX(rl.origin_log_id) AS origin_log_id	-- for t2, should point back to originating t1
-			-- rl.tier_number,
-			-- rl.affiliate_id
-		FROM
-			traffic_router_prod_processed_iceberg.router_log rl
-		WHERE
-			rl.router_log_id IN (SELECT DISTINCT router_log_id FROM dat where vertical_id = 23)
-			AND creation_ts BETWEEN (SELECT min(dt) FROM utc_sieve) AND (SELECT max(dt) FROM utc_sieve)
-			AND affiliate_id IN (SELECT DISTINCT CAST(private AS integer) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-			AND rl.origin_log_id IS NOT NULL
-		GROUP BY 1
-	)
-	
-	SELECT
-		tr_log.origin_log_id					honly_origin_log_id,
-
-		-- dat.id								honly_id,
-		-- dat.uuid								honly_uuid,
-		-- dat.router_log_id					honly_router_log_id,
-		-- -- cnv
-		-- dat.cnv_id							honly_cnv_id,
-		-- dat.cnv_dt							honly_cnv_dt,
-		-- dat.ith_cnv							honly_ith_cnv,
-		-- dat.funded_at						honly_funded_at,
-		-- dat.cnv_vertical_id					honly_cnv_vertical_id,
-		-- dat.partner_id						honly_partner_id,
-		-- dat.partner							honly_partner,
-		-- dat.campaign_id						honly_campaign_id,
-		-- dat.campaign							honly_campaign,
-		-- dat.rev								honly_revenue,
-		-- dat.boosted							honly_boosted,
-		-- dat.payout							honly_payout,
-		-- dat.redirect_status					honly_redirect_status,
-		-- dat.payrule							honly_payrule
-
-		ARRAY_DISTINCT(ARRAY_AGG(honly_uuid))	honly_uuids,
-		SUM(dat.rev)							honly_revenue
-	FROM
-		dat
-		LEFT JOIN tr_log ON tr_log.router_log_id = dat.router_log_id
-	WHERE
-		vertical_id = 23
-),
-mrg1 AS (
-	SELECT
-		*
-	FROM
-		dat_mkt mkt
-		LEFT JOIN dat_hyb hyb1	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
-									AND hyb1.hyb_id > mkt_id
-									AND hyb1.hyb_x_clickid = mkt_uuid
-),
 mrg AS (
+	WITH
+	dat_mkt AS (
+		SELECT
+			mkt.id								mkt_id,
+			mkt.uuid							mkt_uuid,
+			mkt.app_status						mkt_app_status,
+			mkt.request_id						mkt_request_id,
+			mkt.app_dt							mkt_app_dt,
+			mkt.vertical_id						mkt_vertical_id,
+			mkt.affiliate_id					mkt_affiliate_id,
+			mkt.tracking_code_id				mkt_tracking_code_id,
+			mkt.trk_public						mkt_trk_public,
+			mkt.trk_private						mkt_trk_private,
+			mkt.ping_tree_id					mkt_ping_tree_id,
+			mkt.ping_tree						mkt_ping_tree,
+			mkt.client_affiliate_campaign_id	mkt_client_affiliate_campaign_id,
+			mkt.client_application_id			mkt_client_application_id,
+			mkt.client_reference_id				mkt_client_reference_id,
+			mkt.tr_engagement_tier				mkt_tr_engagement_tier,
+			mkt.tr_engagement					mkt_tr_engagement,
+			mkt.tr_campaign						mkt_tr_campaign,
+			mkt.keywords						mkt_keywords,
+			-- cnv
+			mkt.cnv_status						mkt_cnv_status,
+			mkt.cnv_vertical_id					mkt_cnv_vertical_id,
+			mkt.partner_id						mkt_partner_id,
+			mkt.partner							mkt_partner,
+			mkt.campaign_id						mkt_campaign_id,
+			mkt.campaign						mkt_campaign,
+			mkt.rev								mkt_revenue,
+			mkt.payout							mkt_payout,
+			mkt.redirect_status					mkt_redirect_status,
+			mkt.payrule							mkt_payrule,
+			-- demo
+			mkt.data_email						mkt_data_email,
+			mkt.data_dob						mkt_data_dob,
+			mkt.data_state						mkt_data_state,
+			mkt.data_NMI						mkt_data_NMI,
+			mkt.data_RLA						mkt_data_RLA,
+			mkt.data_bank_account_type			mkt_data_bank_account_type,
+			mkt.data_credit_score				mkt_data_credit_score,
+			mkt.data_home_owner					mkt_data_home_owner,
+			mkt.data_income_type				mkt_data_income_type,
+			mkt.data_loan_reason				mkt_data_loan_reason
+		FROM
+			dat mkt
+		WHERE
+			vertical_id = 20
+	),
+	dat_hyb AS (
+		SELECT
+			hyb.id								hyb_id,
+			hyb.uuid							hyb_uuid,
+			hyb.router_log_id					hyb_router_log_id,
+			hyb.app_status						hyb_app_status,
+			hyb.request_id						hyb_request_id,
+			hyb.app_dt							hyb_app_dt,
+			hyb.vertical_id						hyb_vertical_id,
+			hyb.affiliate_id					hyb_affiliate_id,
+			hyb.tracking_code_id				hyb_tracking_code_id,
+			hyb.trk_public						hyb_trk_public,
+			hyb.trk_private						hyb_trk_private,
+			hyb.ping_tree_id					hyb_ping_tree_id,
+			hyb.ping_tree						hyb_ping_tree,
+			hyb.client_affiliate_campaign_id	hyb_client_affiliate_campaign_id,
+			hyb.client_application_id			hyb_client_application_id,
+			hyb.client_reference_id				hyb_client_reference_id,
+			hyb.tr_engagement_tier				hyb_tr_engagement_tier,
+			hyb.tr_engagement					hyb_tr_engagement,
+			hyb.tr_campaign						hyb_tr_campaign,
+			hyb.min_price						hyb_min_price,
+			-- cnv
+			hyb.cnv_id							hyb_cnv_id,
+			hyb.cnv_dt							hyb_cnv_dt,
+			hyb.ith_cnv							hyb_ith_cnv,
+			hyb.funded_at						hyb_funded_at,
+			hyb.cnv_vertical_id					hyb_cnv_vertical_id,
+			hyb.partner_id						hyb_partner_id,
+			hyb.partner							hyb_partner,
+			hyb.campaign_id						hyb_campaign_id,
+			hyb.campaign						hyb_campaign,
+			hyb.rev								hyb_revenue,
+			hyb.boosted							hyb_boosted,
+			hyb.payout							hyb_payout,
+			hyb.redirect_status					hyb_redirect_status,
+			hyb.payrule							hyb_payrule,
+			-- demo
+			hyb.data_email						hyb_data_email,
+			hyb.data_dob						hyb_data_dob,
+			hyb.data_state						hyb_data_state,
+			hyb.data_NMI						hyb_data_NMI,
+			hyb.data_RLA						hyb_data_RLA,
+			hyb.data_bank_account_type			hyb_data_bank_account_type,
+			hyb.data_credit_score				hyb_data_credit_score,
+			hyb.data_home_owner					hyb_data_home_owner,
+			hyb.data_income_type				hyb_data_income_type,
+			hyb.data_loan_reason				hyb_data_loan_reason,
+
+			hyb.x_clickid						hyb_x_clickid
+		FROM
+			dat hyb
+		WHERE
+			vertical_id NOT IN (20, 23)
+	),
+	dat_honly AS (
+		WITH
+		tr_log AS (
+			SELECT
+				rl.router_log_id,
+				MAX(rl.origin_log_id) AS origin_log_id	-- for t2, should point back to originating t1
+				-- rl.tier_number,
+				-- rl.affiliate_id
+			FROM
+				traffic_router_prod_processed_iceberg.router_log rl
+			WHERE
+				rl.router_log_id IN (SELECT DISTINCT router_log_id FROM dat where vertical_id = 23)
+				AND creation_ts BETWEEN (SELECT min(dt) FROM utc_sieve) AND (SELECT max(dt) FROM utc_sieve)
+				AND affiliate_id IN (SELECT DISTINCT CAST(private AS integer) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+				AND rl.origin_log_id IS NOT NULL
+			GROUP BY 1
+		)
+		
+		SELECT
+			tr_log.origin_log_id					honly_origin_log_id,
+
+			-- dat.id								honly_id,
+			-- dat.uuid								honly_uuid,
+			-- dat.router_log_id					honly_router_log_id,
+			-- -- cnv
+			-- dat.cnv_id							honly_cnv_id,
+			-- dat.cnv_dt							honly_cnv_dt,
+			-- dat.ith_cnv							honly_ith_cnv,
+			-- dat.funded_at						honly_funded_at,
+			-- dat.cnv_vertical_id					honly_cnv_vertical_id,
+			-- dat.partner_id						honly_partner_id,
+			-- dat.partner							honly_partner,
+			-- dat.campaign_id						honly_campaign_id,
+			-- dat.campaign							honly_campaign,
+			-- dat.rev								honly_revenue,
+			-- dat.boosted							honly_boosted,
+			-- dat.payout							honly_payout,
+			-- dat.redirect_status					honly_redirect_status,
+			-- dat.payrule							honly_payrule
+
+			ARRAY_DISTINCT(ARRAY_AGG(dat.uuid))		honly_uuids,
+			SUM(dat.rev)							honly_revenue
+		FROM
+			dat
+			LEFT JOIN tr_log ON tr_log.router_log_id = dat.router_log_id
+		WHERE
+			vertical_id = 23
+		GROUP BY 1
+	),
+	mrg1 AS (
+		SELECT
+			*
+		FROM
+			dat_mkt mkt
+			LEFT JOIN dat_hyb hyb1	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+										AND hyb1.hyb_id > mkt_id
+										AND hyb1.hyb_x_clickid = mkt_uuid
+	)
+
 	SELECT
 		mrg1.mkt_id,
 		mrg1.mkt_uuid,
@@ -594,7 +597,6 @@ mrg AS (
 		COALESCE(mrg1.hyb_data_loan_reason,				hyb2.hyb_data_loan_reason)				AS hyb_data_loan_reason,
 		COALESCE(mrg1.hyb_x_clickid,					hyb2.hyb_x_clickid)						AS hyb_x_clickid,
 
-		ROW_NUMBER() OVER(PARTITION BY hyb_router_log_id ORDER BY mrg1.hyb_id ASC, hyb2.hyb_id ASC) AS ith_router_log_id,
 		ARRAY_JOIN(honly_uuids, ', ') AS honly_uuids,
 		honly_revenue
 	FROM
@@ -605,7 +607,7 @@ mrg AS (
 									AND hyb2.hyb_x_clickid IS NULL
 									AND hyb2.hyb_data_email = mkt_data_email
 									AND mkt_trk_private = element_at(split(hyb2.hyb_trk_private, ':'), -1)
-		LEFT JOIN honly ON honly.honly_origin_log_id = mrg1.hyb_router_log_id
+		LEFT JOIN dat_honly ON honly_origin_log_id = mrg1.hyb_router_log_id
 )
 
 SELECT
@@ -634,6 +636,7 @@ SELECT
 	ROW_NUMBER() OVER(PARTITION BY mrg.mkt_id ORDER BY mrg.hyb_id ASC) AS ith_mkt_dup,
 	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup,
 	ROW_NUMBER() OVER(PARTITION BY mrg.hyb_id ORDER BY mrg.hyb_cnv_id ASC) AS ith_hyb_dup,
+	ROW_NUMBER() OVER(PARTITION BY hyb_router_log_id ORDER BY mrg.hyb_id ASC) AS ith_router_log_id,
 	
 	date_diff('second', mrg.mkt_app_dt, bid.request_date)   t_mkt_to_bid,       -- BETWEEN -30 AND 180
 	mrg.mkt_payout - bid.bid_price_dollars                  bid_price_error     -- BETWEEN -0.02 AND 0.02
