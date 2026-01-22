@@ -1,4 +1,4 @@
-/* DOIS ANURA v1.1.1 - 2025-08-12
+/* DOIS ANURA v1.1.2 - 2025-08-14
  *	Cesar Sanchez
  *	see ENG-25011
  */
@@ -47,14 +47,12 @@ app AS (
 			try(from_base(element_at(split(app.data_client_click_id, '~'), 2), 16)) AS router_log_id,
 			try(from_base(element_at(split(app.data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
 			COALESCE(
-				/* lambda function gets the smallest id from the list of previous applications */
 				array_min(
 					transform(
-						CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, varchar>)),
+						CAST(json_extract(flags_previous_applications, '$') AS array(map<varchar, JSON>)),
 						x -> CAST(element_at(x, 'id') AS bigint)
 					)
 				),
-				/* if there is no list of previous applications, the current should be the original */
 				id
 			) AS original_application_id,
 			
@@ -64,7 +62,7 @@ app AS (
 			
 			-- Maxmind
 			app.data_fraud_detector_context_maxmind_fqcn IS NOT NULL			AS has_maxmind,
-			TRY(CAST(app.data_fraud_detector_context_maxmind_score AS FLOAT))	AS maxmind_score,
+			TRY(CAST(app.data_fraud_detector_context_maxmind_score AS DECIMAL(8,2))) AS maxmind_score,
 			-- ANURA
 			app.data_fraud_detector_context_anura_fqcn IS NOT NULL				AS has_anura,
 			app.data_fraud_detector_context_anura_source						AS anura_source,
@@ -79,31 +77,31 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-12 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-12 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -31, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND test = FALSE
-			AND vertical_id NOT IN (23)
+			AND app.ping_tree_id IN (SELECT pt.id FROM dois_prod_curated_parquet.dim_ping_tree pt WHERE pt.vertical_id NOT IN (23))
 	) q
 	WHERE q.row_number = 1
 ),
 cnv AS (
 	SELECT
 		created_at,
+		funded_at,
 		id,
 		application_id,
 		partner_id,
 		campaign_id,
 		status_name,
 		redirect_status_name,
-		funded_at,
 		price,
 		price_adjustment,
 		payout,
@@ -129,13 +127,13 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-08-12 14:30:00 US/Pacific'
+					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-08-12 14:30:00 US/Pacific'
+					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -31, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
@@ -146,22 +144,28 @@ cnv AS (
 		row_number = 1
 ),
 cnv_disp AS (
-	SELECT conversion_id, result_name, status_name
-	FROM dois_prod_curated_parquet.dim_conversion_disposition
-),
-cpf_prule AS (
 	SELECT *
 	FROM (
 		SELECT
-			id,
-			campaign_id,
-			fund_rate				AS cpf_payout,
-			fund_rate_type_name	AS cpf_payout_type,
-			ROW_NUMBER() OVER(PARTITION BY campaign_id ORDER BY updated_at DESC) AS row_number
+			conversion_id,
+			result_name,
+			status_name,
+			COALESCE(result = 2, FALSE) AS is_funded,
+			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
-			dois_prod_curated_parquet.dim_campaign_payout_rule
+			dois_prod_processed_parquet.conversion_disposition
 		WHERE
-			type_name = 'cpf'
+			(
+				(
+					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				) OR (
+					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						>= date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+				)
+			)
 	) q
 	WHERE row_number = 1
 ),
@@ -217,6 +221,7 @@ dat AS (
 		cnv.price_adjustment			AS cnv_price_adjusted,
 		cnv.payout						AS cnv_payout,
 		cnv.boosted						AS cnv_boosted,
+		cnv.funded_at					AS cnv_funded_at,
 
 		cnv.price + cnv.price_adjustment AS cnv_total_price,
 
@@ -225,6 +230,7 @@ dat AS (
 		prule.rate_type,
 		prule.fund_rate_type,
 		
+		cnv_disp.is_funded					AS disp_is_funded,
 		cnv_disp.result_name				AS disp_result,
 		cnv_disp.status_name				AS disp_status,
 		cnv_disp.status_name IS NOT NULL	AS has_disp,
@@ -247,7 +253,6 @@ dat AS (
 		-- LEFT JOIN cnv bst	ON bst.application_id = app.id AND bst.boost_idx = 2
 		LEFT JOIN prule			ON prule.campaign_id = cnv.campaign_id
 		LEFT JOIN cnv_disp		ON cnv_disp.conversion_id = cnv.id
-		LEFT JOIN cpf_prule		ON cpf_prule.campaign_id = cnv.campaign_id
 
 		LEFT JOIN dois_prod_curated_parquet.dim_affiliate		ON dim_affiliate.id = app.affiliate_id
 		LEFT JOIN dois_prod_curated_parquet.dim_client			ON dim_client.id = dim_affiliate.client_id
@@ -321,6 +326,7 @@ SELECT
 	dat_last.cnv_price_adjusted,
 	dat_last.cnv_payout,
 	dat_last.cnv_boosted,
+	dat_last.cnv_funded_at,
 	dat_last.cnv_total_price,
 	dat_last.pay_rule,
 	dat_last.has_fund_settings,
