@@ -1,21 +1,40 @@
-/* HOH conversions - v0.0.5 - 2025-09-16
+/* HOH conversions - v0.0.7
+ *	2026-02-05
  *  Cesar
  */
 WITH
-/* specific list of test trees (for HOHA) */
+date_params AS (
+	SELECT
+		IF (NOW() > TIMESTAMP '2026-02-12 14:00:00 US/Pacific',
+			date_add('day',    -7, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS dt_start,
+
+		IF (NOW() > TIMESTAMP '2026-02-12 14:00:00 US/Pacific',
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('hour',   -1, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS dt_end
+),
+/* specific list of test trees */
 test_trees AS (
 	SELECT *
 	FROM (VALUES
 		-- HOHA,	Control
-		(4704),		(4655),		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1
-		(4705),		(4661),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5
-		(4725),		(4708),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
-		(4773),		(4779),		-- QuinStreet
-		(4771),		(4778),		-- QuinStreet 2
-		(4769),		(4777),		-- GLA
-		(4772),		(4552),		-- New Internal
-		(4770),		(4652),		-- Even
-		(4789),		(4793)		-- Leadsta
+	--	(4704),		(4655),		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1
+	--	(4705),		(4661),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5
+	--	(4725),		(4708),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
+	--	(4773),		(4779),		-- QuinStreet
+	--	(4771),		(4778),		-- QuinStreet 2
+	--	(4769),		(4777),		-- GLA
+	--	(4772),		(4552),		-- New Internal
+	--	(4770),		(4652),		-- Even
+	--	(4789),		(4793),		-- Leadsta
+
+		(4995),		(4932),		-- PT on PT init
+		(5010),		(5011),		-- Valentin SMS PT on PT
+		(4833),		(5030),		-- FLD Dynamic Decline
+		(4832),		(5038),		-- Grace Dynamic Decline
+		(5043),     (5042)      -- Internal Test
 	) as t(id)
 ),
 /* construct a payrule timeline */
@@ -59,7 +78,7 @@ app AS (
 		SELECT
 			vertical_id,
 			id,
-			uuid,
+			CAST(uuid AS uuid) AS uuid,
 			status,
 			affiliate_id,
 			ping_tree_id,
@@ -68,21 +87,17 @@ app AS (
 			data_client_click_id,
 			TRY(from_base(flags_min_price, 10)) AS min_price,
 			flags_keywords,
-			data_client_reference_id,
+			TRY(CAST(data_client_reference_id AS uuid)) AS data_client_reference_id,
 			data_client_reference_id_2,
 			data_client_reference_id_3,
 			-- TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
 			TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 			TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
-			COALESCE(
-				/* lambda function gets the smallest id from the list of previous applications */
-				array_min(
-					transform(
-						CAST(json_extract(flags_previous_applications, '$') AS array(map<varchar, JSON>)),
-						x -> CAST(element_at(x, 'id') AS bigint)
-					)
-				),
-				/* if there is no list of previous applications, the current should be the original */
+			COALESCE(array_min(
+				transform(
+					CAST(json_extract(flags_previous_applications, '$') AS array(map<varchar, JSON>)),
+					x -> CAST(element_at(x, 'id') AS bigint)
+				)),
 				id
 			) AS original_application_id,
 
@@ -97,25 +112,17 @@ app AS (
 		FROM
 			dois_prod_processed_parquet.application_normalized
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-10-27 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -49, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			/* Hybrid, Offer Hub */
 			-- AND vertical_id IN (10, 23)
 			AND (
 				/* Test only includes Specified PTs */
-				(ping_tree_id IN (SELECT id FROM test_trees) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific')
+				(ping_tree_id IN (SELECT id FROM test_trees))
 				OR
 				/* all OH pts after specified date, later filtered to those with T1 pt in specified list */
-				(ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE vertical_id = 23) AND created_at > TIMESTAMP '2025-06-25 11:00:00 US/Pacific')
+				vertical_id = 23 -- (ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE vertical_id = 23))
 			)
 	) q
 	WHERE row_number = 1
@@ -129,21 +136,14 @@ tr_log AS (
 		tier_number,
 		affiliate_id,
 		aquisition_id,
-		TRY(json_extract_scalar(passthru_data, '$.xi_appid')) AS t1_app_id
+		TRY(CAST(json_extract_scalar(passthru_data, '$.xi_appid') AS uuid)) AS t1_app_id
 	FROM
 		traffic_router_prod_processed_iceberg.router_log
+		JOIN (SELECT router_log_id x FROM app) sieve ON sieve.x = router_log_id
 	WHERE
-		(
-			(
-				creation_ts
-					>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			) OR (
-				NOW() <= TIMESTAMP '2025-10-27 11:30:00 US/Pacific'
-				AND creation_ts
-					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					>= date_add('day', -49, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			)
-		)
+		creation_ts
+			BETWEEN (SELECT dt_start FROM date_params)
+				AND (SELECT dt_end FROM date_params)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
 ),
 att AS (
@@ -155,22 +155,18 @@ att AS (
 			attempt.application_id,
 			attempt.tier_id,
 			attempt.campaign_id,
+			if (campaign_id IN (SELECT id FROM dois_prod_curated_parquet.dim_campaign c WHERE c.partner_id = 382 AND c.negotiable = TRUE),
+				json_extract_scalar(response_data, '$.lead_id'),
+				NULL
+				) AS ptpt_lead_id,
 			ROW_NUMBER() OVER (partition BY attempt.id ORDER BY attempt.updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.attempt
 			JOIN app ON app.id = attempt.application_id
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-10-27 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -49, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			AND attempt.approved = TRUE
 	) a
 		-- LEFT JOIN prule_timeline prule ON (
@@ -204,17 +200,9 @@ cnv AS (
 		FROM
 			dois_prod_processed_parquet.conversion
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-10-27 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -49, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			-- AND application_id IN (SELECT id FROM app)
 	) c
 		LEFT JOIN prule_timeline prule ON (
@@ -225,7 +213,7 @@ cnv AS (
 	WHERE
 		c.row_number = 1
 ),
-T1_meta AS (
+t1_meta AS (
 	SELECT *
 	FROM (
 		SELECT
@@ -236,6 +224,7 @@ T1_meta AS (
 			ping_tree_id,
 			app.created_at,
 			tr_log.cdc_timestamp,
+			TRY(CAST(att.ptpt_lead_id AS uuid))	AS ptpt_lead_id,
 
 			tr_log.tier_number			AS engagement_tier,
 			tr_camp.name				AS EPCVIP_campaign,
@@ -243,12 +232,14 @@ T1_meta AS (
 
 			flag_static_sort_algorithm_exploration,
 			CASE
-				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')		THEN 'HOH'
-				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')		THEN 'HOnly'
-				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')		THEN 'HOHA'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')			THEN 'HOH'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')			THEN 'HOnly'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')			THEN 'HOHA'
+				WHEN REGEXP_LIKE(tr_eng.name, '(?i)PT ?on ?PT$')	THEN 'PT on PT'
 				ELSE 'etc'
 				END						AS eng_category,
 			
+			-- ROW_NUMBER() OVER(PARTITION BY data_client_reference_id ORDER BY app.created_at ASC) AS ith_SCS_uuid
 			ROW_NUMBER()
 				OVER(
 					PARTITION BY app.data_client_reference_id, tr_log.router_log_id
@@ -258,6 +249,7 @@ T1_meta AS (
 		FROM
 			app
 			JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
+			LEFT JOIN (SELECT * FROM att WHERE ptpt_lead_id IS NOT NULL) att		ON att.application_id = app.id
 			LEFT JOIN traffic_router_prod_processed_iceberg.campaign AS tr_camp		ON CAST(tr_camp.campaign_id AS varchar) = app.data_client_reference_id_3
 			LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng	ON tr_eng.engagement_id = tr_log.engagement_id
 		WHERE
@@ -291,7 +283,7 @@ SELECT
 	-- t1_meta.DOIS_uuid		AS t1_DOIS_uuid,
 	t1_meta.cdc_timestamp										AS t1_timestamp,
 	COALESCE(t1_meta.engagement_tier, tr_log.tier_number)		AS t1_engagement_tier,
-	COALESCE(t1_meta.SCS_uuid, app.data_client_reference_id)	AS t1_SCS_uuid,
+	COALESCE(t1_meta.SCS_uuid, TRY(CAST(app.data_client_reference_id AS uuid)))	AS t1_SCS_uuid,
 	COALESCE(t1_meta.EPCVIP_campaign, tr_camp.name)				AS t1_EPCVIP_campaign,
 	COALESCE(t1_meta.EPCVIP_engagement, tr_eng.name)			AS t1_EPCVIP_engagement,
 	COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)			AS t1_ping_tree_id,
@@ -305,9 +297,10 @@ SELECT
 	COALESCE(
 		t1_meta.eng_category,
 		CASE
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')		THEN 'HOH'
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')		THEN 'HOnly'
-			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')		THEN 'HOHA'
+			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HoH$')			THEN 'HOH'
+			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOnly$')			THEN 'HOnly'
+			WHEN REGEXP_LIKE(tr_eng.name, '(?i)HOHA$')			THEN 'HOHA'
+			WHEN REGEXP_LIKE(tr_eng.name, '(?i)PT ?on ?PT$')	THEN 'PT on PT'
 			ELSE 'etc'
 			END
 	) AS eng_category,
@@ -368,10 +361,14 @@ SELECT
 FROM
 	app
 	LEFT JOIN tr_log	ON tr_log.router_log_id = app.router_log_id
-	LEFT JOIN t1_meta	ON T1_meta.created_at < app.created_at
-							-- t1_meta.SCS_uuid = tr_log.t1_app_id
-							-- AND t1_meta.cdc_timestamp < app.created_at		-- t1 came before...
-							AND t1_meta.router_log_id = tr_log.origin_log_id	-- this should link back to the corresponding t1
+	LEFT JOIN t1_meta	ON t1_meta.created_at < app.created_at		-- t1 came before...
+								AND (
+									t1_meta.SCS_uuid = tr_log.t1_app_id
+									OR
+									t1_meta.ptpt_lead_id = app.uuid
+									-- OR
+									-- t1_meta.router_log_id = tr_log.origin_log_id	-- this should link back to the corresponding t1, might not even need the other 2
+								)
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate						ON dim_affiliate.id = app.affiliate_id
 
 	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree						ON dim_ping_tree.id = app.ping_tree_id
@@ -388,8 +385,6 @@ FROM
 	LEFT JOIN dois_prod_curated_parquet.dim_partner							ON dim_partner.id = cnv.partner_id
 	LEFT JOIN dois_prod_curated_parquet.dim_integration						ON dim_integration.id = cnv.integration_id
 WHERE
-	app.data_client_reference_id_3 IN (SELECT CAST(campaign_id AS varchar) FROM traffic_router_prod_processed_iceberg.engagement AS eng WHERE REGEXP_LIKE(eng.name, '(?i)HOH'))
-	OR
 	app.ping_tree_id IN (SELECT id FROM test_trees)
 	OR
 	t1_meta.ping_tree_id IN (SELECT id FROM test_trees)

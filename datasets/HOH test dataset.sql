@@ -1,8 +1,20 @@
-/* HOH test dataset - v0.2.1
+/* HOH test dataset - v0.2.2
  *  Cesar
- *	2025-12-19
+ *	2026-02-12
  */
 WITH
+date_params AS (
+	SELECT
+		IF (NOW() > TIMESTAMP '2026-02-12 15:00:00 US/Pacific',
+			date_add('day',    -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',    -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS dt_start,
+
+		IF (NOW() > TIMESTAMP '2026-02-12 15:00:00 US/Pacific',
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('hour',   -1, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS dt_end
+),
 /* specific list of test trees */
 test_trees AS (
 	SELECT *
@@ -17,8 +29,11 @@ test_trees AS (
 		(4772),		(4552),		-- New Internal
 		(4770),		(4652),		-- Even
 		(4789),		(4793),		-- Leadsta
-		(4995),		(4932),		-- PT on PT init
-		(5010),		(5011)		--Valentin SMS PT on PT
+		(4995),		(4932),	    -- PT on PT init
+		(5010),		(5011),     -- Valentin SMS PT on PT
+		(5030),		(4833),     -- FLD Dynamic Decline
+		(5038),     (4832),     -- Grace Dynamic Decline
+		(5043),     (5042)      -- Internal Test
 	) as t(id)
 ),
 relevant_EPCVIP_campaigns AS (
@@ -103,20 +118,9 @@ app AS (
 		FROM
 			dois_prod_processed_parquet.application_normalized
 		WHERE
-			(
-				(
-					NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -3, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			/* Hybrid, Offer Hub */
 			-- AND vertical_id IN (10, 23)
 			AND (
@@ -149,20 +153,9 @@ tr_log AS (
 	FROM
 		traffic_router_prod_processed_iceberg.router_log
 	WHERE
-		(
-			(
-				NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-				AND creation_ts
-					>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			) OR (
-				NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-				AND creation_ts
-					-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' at time zone 'UTC'		/* this is when HOH began */
-					-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-					BETWEEN date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						AND date_add('day',  -3, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			)
-		)
+		creation_ts
+			BETWEEN (SELECT dt_start FROM date_params)
+				AND (SELECT dt_end FROM date_params)
 		-- AND router_log_id IN (SELECT router_log_id FROM app)
 ),
 res AS (
@@ -176,20 +169,9 @@ res AS (
 		FROM
 			dois_prod_processed_parquet.response
 		WHERE
-			(
-				(
-					NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -3, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			AND request_id IN (SELECT request_id FROM app)
 	) q
 	WHERE row_number = 1
@@ -225,20 +207,9 @@ att AS (
 		FROM
 			dois_prod_processed_parquet.attempt
 		WHERE
-			(
-				(
-					NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						-- >= date_add('day', -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-						BETWEEN date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -3, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			-- AND application_id IN (SELECT id FROM app)
 	) a
 		LEFT JOIN prule_timeline prule ON (
@@ -270,18 +241,9 @@ cnv AS (
 		FROM
 			dois_prod_processed_parquet.conversion
 		WHERE
-			(
-				(
-					NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day',  -8, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -3, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			-- AND application_id IN (SELECT id FROM app)
 	) c
 		LEFT JOIN prule_timeline prule ON (
@@ -302,18 +264,9 @@ disp AS (
 		FROM
 			dois_prod_processed_parquet.conversion_disposition
 		WHERE
-			(
-				(
-					NOW() >= TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -4, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() < TIMESTAMP '2025-12-19 11:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						-- >= TIMESTAMP '2025-02-27 14:00:00.000 US/Pacific' AT TIME ZONE 'UTC'		/* this is when HOH began */
-						>= date_add('day', -14, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT dt_start FROM date_params)
+					AND (SELECT dt_end FROM date_params)
 			-- AND conversion_id IN (SELECT id FROM cnv)
 	) q
 	WHERE row_number = 1
@@ -387,7 +340,7 @@ FROM (
 		COALESCE(t1_meta.ping_tree_id, app.ping_tree_id)			AS t1_ping_tree_id,
 		dim_ping_tree_t1.name										AS t1_ping_tree_name,
 		
-		(app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS test_group,
+		CAST((app.ping_tree_id IN (SELECT id FROM test_trees)) OR (t1_meta.ping_tree_id IN (SELECT id FROM test_trees)) AS TINYINT) AS test_group,
 		app.request_id,
 		app.data_client_click_id,
 		COALESCE(
@@ -406,25 +359,25 @@ FROM (
 		app.data_client_reference_id,	/* SCS aplicant uuid */
 		app.data_client_reference_id_2,	/* SCS AdChain id */
 		app.data_client_reference_id_3,	/* SCS campaign id */
-		app.flag_static_sort_algorithm_exploration		AS flag_static_sort_algorithm_exploration,
-		COALESCE(
+		CAST(app.flag_static_sort_algorithm_exploration AS TINYINT) AS flag_static_sort_algorithm_exploration,
+		CAST(COALESCE(
 			t1_meta.flag_static_sort_algorithm_exploration,
 			app.flag_static_sort_algorithm_exploration
-		)	AS t1_flag_static_sort_algorithm_exploration,
+		) AS TINYINT)												AS t1_flag_static_sort_algorithm_exploration,
 		app.flags_dupes_last_1d,
 
 		res.response_time,
 
 
-		cnv.campaign_id				AS cnv_campaign_id,
+		cnv.campaign_id					AS cnv_campaign_id,
 		cnv.rev,
 		cnv.payout,
-		cnv.redirect_status			AS cnv_redirect_status,
-		cnv.evaluate_redirect		AS cnv_evaluate_redirect,
-		cnv.redirected_at			AS cnv_redirected_at,
-		cnv.funded_at				AS cnv_funded_at,
-		disp.funded,
-		cnv.boosted					AS cnv_boosted,
+		cnv.redirect_status				AS cnv_redirect_status,
+		CAST(cnv.evaluate_redirect AS TINYINT) AS cnv_evaluate_redirect,
+		cnv.redirected_at				AS cnv_redirected_at,
+		cnv.funded_at					AS cnv_funded_at,
+		CAST(disp.funded AS TINYINT)	AS funded,
+		CAST(cnv.boosted AS TINYINT)	AS cnv_boosted,
 		IF(cnv.row_number IS NULL,
 			NULL,
 			ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.id ASC)
@@ -433,24 +386,24 @@ FROM (
 		cnv.payrule					AS cnv_payrule,
 		att.payrule					AS att_payrule,
 
-		att.campaign_id = cnv.campaign_id AS att_is_conversion,
+		CAST(att.campaign_id = cnv.campaign_id AS TINYINT) AS att_is_conversion,
 
-		att.id						AS att_id,
-		att.created_at				AS att_created_at,
-		att.tier_id					AS att_tier_id,
-		dim_tier.name				AS tier_name,
-		dim_tier.threshold			AS tier_threshold,
-		att.partner_id				AS att_partner_id,
-		dim_partner.name			AS att_partner_name,
-		att.campaign_id				AS att_campaign_id,
-		dim_campaign.name			AS att_campaign_name,
-		dim_integration.vertical_id AS att_campaign_vertical,
-		att.response_time			AS att_response_time,
-		att.error					AS att_error,
-		att.timeout					AS att_timeout,
-		att.duped					AS att_duped,
-		att.negotiated				AS att_negotiated,
-		att.approved				AS att_approved,
+		att.id							AS att_id,
+		att.created_at					AS att_created_at,
+		att.tier_id						AS att_tier_id,
+		dim_tier.name					AS tier_name,
+		dim_tier.threshold				AS tier_threshold,
+		att.partner_id					AS att_partner_id,
+		dim_partner.name				AS att_partner_name,
+		att.campaign_id					AS att_campaign_id,
+		dim_campaign.name				AS att_campaign_name,
+		dim_integration.vertical_id 	AS att_campaign_vertical,
+		att.response_time				AS att_response_time,
+		CAST(att.error AS TINYINT)		AS att_error,
+		CAST(att.timeout AS TINYINT)	AS att_timeout,
+		CAST(att.duped AS TINYINT)		AS att_duped,
+		CAST(att.negotiated AS TINYINT)	AS att_negotiated,
+		CAST(att.approved AS TINYINT)	AS att_approved,
 		att.price					AS att_price,
 		att.tier_campaign_sequence_number AS att_tier_campaign_sequence_number,
 
