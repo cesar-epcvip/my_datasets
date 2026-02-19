@@ -1,35 +1,23 @@
-/* marketplace - even - v0.0.12
+/* marketplace - even - v0.0.14
 *	Cesar
-*	2025-10-08
+*	2026-01-29
 */
 
 WITH
-utc_sieve AS (
+date_params AS (
 	SELECT
-		dt,
-		date_format(dt, '%Y') yr,
-		date_format(dt, '%m') mo,
-		date_format(dt, '%d') dy,
-		date_format(dt, '%H') hr
-	FROM UNNEST(
-		SEQUENCE(
-			/*
-			CAST(TIMESTAMP '2025-09-24 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
-			CAST(TIMESTAMP '2025-09-27 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS TIMESTAMP),
-			*/
-			
-			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
-				CAST(date_add('day',   -14, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-				CAST(date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
-			),
-			IF (NOW() > TIMESTAMP '2025-10-09 12:45:00 US/Pacific',
-				CAST(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP),
-				CAST(date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC' AS TIMESTAMP)
-			),
-			
-			INTERVAL '1' HOUR
-		)
-	) AS t(dt)
+		-- TIMESTAMP '2026-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
+		-- TIMESTAMP '2026-01-23 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
+
+		IF (NOW() > TIMESTAMP '2026-01-29 18:20:00 US/Pacific',
+			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS st,
+
+		IF (NOW() > TIMESTAMP '2026-01-29 18:20:00 US/Pacific',
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS ed
 ),
 prule_timeline AS (
 	WITH
@@ -77,6 +65,60 @@ prule_timeline AS (
 		prule p1
 		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
+spend AS (
+	WITH spend_ AS (
+		SELECT *
+		FROM (
+			SELECT
+				TRY(date(date_parse(json_extract_scalar(data, '$["Click Date"]'), '%Y-%m-%d')))		AS click_date,
+				TRY(CAST(json_extract_scalar(data, '$.Uuid') AS UUID))								AS uuid,
+				TRY(json_extract_scalar(data, '$["Account Name"]'))									AS account_name,
+				TRY(json_extract_scalar(data, '$["Sub Account Uuid"]'))								AS sub_account_uuid,
+				TRY(CAST(replace(json_extract_scalar(data, '$.Spend'), '$') AS DECIMAL(12,2)))		AS spend,
+				
+				TRY(json_extract_scalar(file_meta_data, '$.timezone_data'))							AS data_tz,
+				
+				file_name,
+				partner_id,
+				max_date,
+				created_at,
+				ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
+			FROM
+				dois_prod_raw.partner_disposition_reports
+			WHERE
+				date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT date_add('day', 1, ed) FROM date_params)
+				AND strpos(file_name, '5k_Lead_Level_Spend') > 0
+		) q
+		WHERE
+			row_number = 1
+			AND click_date
+				BETWEEN (SELECT date(st AT TIME ZONE 'US/Pacific') FROM date_params)
+					AND (SELECT date(ed AT TIME ZONE 'US/Pacific') FROM date_params)
+	)
+
+	SELECT *
+	FROM (
+		SELECT
+			uuid,
+			click_date,
+
+			-- account_name,
+			-- sub_account_uuid,
+			spend,
+			-- data_tz,
+			-- file_name,
+			-- partner_id,
+			-- max_date,
+			-- created_at,
+
+			ROW_NUMBER() OVER(PARTITION BY uuid, click_date ORDER BY created_at DESC) AS row_number
+		FROM
+			spend_
+	) q
+	WHERE row_number = 1
+),
 bid AS (
 	WITH
 	bid_ AS (
@@ -105,20 +147,19 @@ bid AS (
 				ROW_NUMBER() OVER(PARTITION BY hash ORDER BY max_date DESC) AS row_number
 			FROM
 				dois_prod_processed_disposition_reports_parquet.even_financial
-				JOIN (SELECT yr, mo, dy FROM utc_sieve GROUP BY 1,2,3) s ON (
-					year = yr AND month = mo AND day = dy
-				)
 			WHERE
-				strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
+				date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT date_add('day', 1, ed) FROM date_params)
+				AND strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
 		) q
 		WHERE
 			row_number = 1
 			AND request_date
-				-- BETWEEN (SELECT LEAST(with_timezone(date_add('day', 28, min(dt)), 'UTC'), date_add('day',   -3, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC') FROM utc_sieve)
-				-- 	AND (SELECT with_timezone(date_add('day', 28, max(dt)), 'UTC') FROM utc_sieve)
-				BETWEEN (SELECT min(dt) FROM utc_sieve)
-					AND (SELECT max(dt) FROM utc_sieve)
+				BETWEEN (SELECT date(st AT TIME ZONE 'US/Pacific') FROM date_params)
+					AND (SELECT date(ed AT TIME ZONE 'US/Pacific') FROM date_params)
 	)
+
 	SELECT *
 	FROM (
 		SELECT
@@ -136,7 +177,7 @@ bid AS (
 			max_date,
 			created_at,
 
-			ROW_NUMBER() OVER(PARTITION BY uuid, bid_price_dollars ORDER BY max_date DESC, request_date DESC) AS row_number
+			ROW_NUMBER() OVER(PARTITION BY uuid, REGEXP_EXTRACT(file_name, '(5KFunds.*?)_[-0-9]{10}', 1) ORDER BY max_date DESC, request_date DESC) AS row_number
 		FROM
 			bid_
 	) q
@@ -168,14 +209,12 @@ dat AS (
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
 				COALESCE(
-					/* lambda function gets the smallest id from the list of previous applications */
 					array_min(
 						transform(
-							CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, varchar>)),
+							CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, JSON>)),
 							x -> CAST(element_at(x, 'id') AS bigint)
 						)
 					),
-					/* if there is no list of previous applications, the current should be the original */
 					id
 				) AS original_application_id,
 				data_phone,
@@ -194,11 +233,10 @@ dat AS (
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.application_normalized
-				JOIN utc_sieve ON (
-					year = yr AND month = mo AND day = dy AND hour = hr
-				)
 			WHERE
-				year IN ('2025', '2026')
+				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 				AND (
 					(
 						affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
@@ -223,16 +261,11 @@ dat AS (
 				ROW_NUMBER() OVER(PARTITION BY r.id ORDER BY r.updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.request r
-				INNER JOIN (
-					SELECT DISTINCT date_trunc('hour', created_at) dt FROM app
-				) sieve ON (
-						r.year =	date_format(sieve.dt, '%Y') AND
-						r.month =	date_format(sieve.dt, '%m') AND
-						r.day =		date_format(sieve.dt, '%d') AND
-						r.hour =	date_format(sieve.dt, '%H')
-					)
 			WHERE
-				year IN ('2025', '2026')
+				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					BETWEEN (SELECT date_add('day', -1, st) FROM date_params)
+						AND (SELECT ed FROM date_params)
+
 				AND r.route_name IN ('api_v2.0_ping_tree_apply')
 				AND r.id IN (SELECT request_id FROM app)
 		) q
@@ -240,7 +273,8 @@ dat AS (
 			AND x_clickid IS NOT NULL
 	),
 	cnv AS (
-		SELECT *
+		SELECT
+			q.*
 		FROM (
 			SELECT
 				c.id,
@@ -259,19 +293,18 @@ dat AS (
 				ROW_NUMBER() OVER(PARTITION BY c.id ORDER BY c.updated_at DESC) AS row_number
 			FROM
 				dois_prod_processed_parquet.conversion c
-				JOIN utc_sieve ON (
-					year = yr AND month = mo AND day = dy AND hour = hr
-				)
-				JOIN (SELECT DISTINCT id FROM app) a ON a.id = c.application_id
 				LEFT JOIN prule_timeline prule ON (prule.id = c.campaign_payout_rule_id AND prule.dt_start <= c.created_at AND COALESCE(c.created_at < prule.dt_end, TRUE))
 			WHERE
-				year IN ('2025', '2026')
+				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT date_add('day', 1, ed) FROM date_params)
 				AND (
 					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
 					OR
 					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
 				)
 		) q
+			JOIN (SELECT DISTINCT id FROM app) a ON a.id = q.application_id
 		WHERE row_number = 1
 	)
 
@@ -462,9 +495,19 @@ mrg AS (
 			FROM
 				traffic_router_prod_processed_iceberg.router_log rl
 			WHERE
-				rl.router_log_id IN (SELECT DISTINCT router_log_id FROM dat where vertical_id = 23)
-				AND creation_ts BETWEEN (SELECT min(dt) FROM utc_sieve) AND (SELECT max(dt) FROM utc_sieve)
-				AND affiliate_id IN (SELECT DISTINCT CAST(private AS integer) FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+				creation_ts
+					BETWEEN (SELECT date_add('day', -1, st) FROM date_params)
+						AND (SELECT ed FROM date_params)
+				AND rl.router_log_id IN (
+					SELECT DISTINCT router_log_id
+					FROM dat
+					WHERE vertical_id = 23
+				)
+				AND affiliate_id IN (
+					SELECT DISTINCT CAST(private AS integer)
+					FROM dois_prod_curated_parquet.dim_affiliate
+					WHERE dim_affiliate.name = 'Even Financial - Marketplace Results'
+				)
 				AND rl.origin_log_id IS NOT NULL
 			GROUP BY 1
 		)
@@ -611,38 +654,70 @@ mrg AS (
 )
 
 SELECT
-	COALESCE(mrg.mkt_app_dt, bid.request_date)			last_date,
-	COALESCE(mrg.mkt_client_application_id, bid.uuid)	bid_uuid,
+	COALESCE(mrg.mkt_app_dt, bid.request_date, bid_ht.request_date)	last_date,
+	COALESCE(mrg.mkt_client_application_id, bid.uuid, bid_ht.uuid)	bid_uuid,
 
-	CAST(bid.won_bid AS INTEGER)		bid_won,
-	CAST(bid.offer_clicked AS INTEGER)	bid_offer_clicked,
-	bid.offer_rank						bid_offer_rank,
-	bid.bid_price_dollars				bid_price_dollars,
-	bid.account_name					bid_account_name,
-	bid.sub_account_uuid				bid_sub_account_uuid,
-	bid.file_group						bid_file_group,
-	bid.partner_id						bid_partner_id,
-	bid.max_date						bid_max_date,
-	bid.created_at						bid_record_dt,
-	bid.request_date					bid_request_dt,
-	bid.data_tz							bid_data_tz,
+	CAST(bid.won_bid AS INTEGER)									bid_won,
+	CAST(bid.offer_clicked AS INTEGER)								bid_offer_clicked,
+	bid.offer_rank													bid_offer_rank,
+	bid.bid_price_dollars											bid_price_dollars,
+	-- bid.file_group												bid_file_group,
+
+	CAST(bid_ht.won_bid AS INTEGER)									bid_ht_won,
+	CAST(bid_ht.offer_clicked AS INTEGER)							bid_ht_offer_clicked,
+	bid_ht.offer_rank												bid_ht_offer_rank,
+	bid_ht.bid_price_dollars										bid_ht_price_dollars,
+
+	COALESCE(bid.account_name,		bid_ht.account_name)			bid_account_name,
+	COALESCE(bid.sub_account_uuid,	bid_ht.sub_account_uuid)		bid_sub_account_uuid,
+	COALESCE(bid.partner_id,		bid_ht.partner_id)				bid_partner_id,
+	COALESCE(bid.max_date,			bid_ht.max_date)				bid_max_date,
+	COALESCE(bid.created_at,		bid_ht.created_at)				bid_record_dt,
+	COALESCE(bid.request_date,		bid_ht.request_date)			bid_request_dt,
+	COALESCE(bid.data_tz,			bid_ht.data_tz)					bid_data_tz,
+
+	spend.click_date,
+	spend.spend,
 
 	mrg.*,
-	dim_affiliate_mkt.name				mkt_affiliate,
-	dim_affiliate_mkt.client_id			mkt_client_id,
-	dim_affiliate_hyb.name				hyb_affiliate,
-	dim_affiliate_hyb.client_id			hyb_client_id,
+	dim_affiliate_mkt.name											mkt_affiliate,
+	dim_affiliate_mkt.client_id										mkt_client_id,
+	dim_affiliate_hyb.name											hyb_affiliate,
+	dim_affiliate_hyb.client_id										hyb_client_id,
 
 	ROW_NUMBER() OVER(PARTITION BY mrg.mkt_id ORDER BY mrg.hyb_id ASC) AS ith_mkt_dup,
-	ROW_NUMBER() OVER(PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid), bid.file_group ORDER BY bid.request_date ASC, bid.offer_clicked DESC, mrg.hyb_id ASC) AS ith_bid_dup,
+	ROW_NUMBER() OVER(
+			PARTITION BY COALESCE(mrg.mkt_client_application_id, bid.uuid, bid_ht.uuid)
+			ORDER BY
+				COALESCE(bid.request_date, bid_ht.request_date) ASC,
+				bid.offer_clicked DESC,
+				bid_ht.offer_clicked DESC,
+				mrg.hyb_id ASC
+		) AS ith_bid_dup,
 	ROW_NUMBER() OVER(PARTITION BY mrg.hyb_id ORDER BY mrg.hyb_cnv_id ASC) AS ith_hyb_dup,
 	ROW_NUMBER() OVER(PARTITION BY hyb_router_log_id ORDER BY mrg.hyb_id ASC) AS ith_router_log_id,
 	
-	date_diff('second', mrg.mkt_app_dt, bid.request_date)   t_mkt_to_bid,       -- BETWEEN -30 AND 180
-	mrg.mkt_payout - bid.bid_price_dollars                  bid_price_error     -- BETWEEN -0.02 AND 0.02
+	-- checking for weird
+	date_diff('second', mrg.mkt_app_dt, bid.request_date)								t_mkt_to_bid,
+	date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)							t_mkt_to_bid_ht,
+	mrg.mkt_payout - bid.bid_price_dollars												bid_price_error,
+	mrg.mkt_payout - spend.spend														spend_error
 FROM
 	mrg
-	LEFT JOIN bid	ON bid.uuid = mrg.mkt_client_application_id
-					AND mrg.mkt_cnv_status IN (4, 5)
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate		dim_affiliate_mkt		ON dim_affiliate_mkt.id = mkt_affiliate_id
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate		dim_affiliate_hyb		ON dim_affiliate_hyb.id = hyb_affiliate_id
+	LEFT JOIN bid			ON bid.uuid = mrg.mkt_client_application_id
+							AND bid.file_group = '5KFunds'
+							AND mrg.mkt_cnv_status IN (4, 5)
+							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
+							AND abs(date_diff('second', mrg.mkt_app_dt, bid.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
+	LEFT JOIN bid bid_ht	ON bid_ht.uuid = mrg.mkt_client_application_id
+							AND bid_ht.file_group = '5KFunds_Higher_Tier'
+							AND mrg.mkt_cnv_status IN (4, 5)
+							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
+							AND abs(date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
+	LEFT JOIN spend			ON spend.uuid = mrg.mkt_client_application_id
+							AND date_diff('day', spend.click_date, date(mrg.mkt_app_dt AT TIME ZONE 'US/Pacific')) = 0
+							AND mrg.mkt_cnv_status IN (4, 5)
+							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
+
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	dim_affiliate_mkt	ON dim_affiliate_mkt.id = mkt_affiliate_id
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	dim_affiliate_hyb	ON dim_affiliate_hyb.id = hyb_affiliate_id
