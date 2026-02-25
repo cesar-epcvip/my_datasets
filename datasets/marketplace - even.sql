@@ -1,20 +1,19 @@
-/* marketplace - even - v0.0.14
+/* marketplace - even - v0.0.16
 *	Cesar
-*	2026-01-29
+*	2026-02-19
 */
 
 WITH
 date_params AS (
 	SELECT
-		-- TIMESTAMP '2026-01-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
-		-- TIMESTAMP '2026-01-23 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
-
-		IF (NOW() > TIMESTAMP '2026-01-29 18:20:00 US/Pacific',
+		-- TIMESTAMP '2026-02-11 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
+		IF (NOW() > TIMESTAMP '2026-02-24 18:00:00 US/Pacific',
 			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
-		IF (NOW() > TIMESTAMP '2026-01-29 18:20:00 US/Pacific',
+		-- TIMESTAMP '2026-02-17 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
+		IF (NOW() > TIMESTAMP '2026-02-24 18:00:00 US/Pacific',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed
@@ -65,7 +64,7 @@ prule_timeline AS (
 		prule p1
 		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 ),
-spend AS (
+ll_spend AS (
 	WITH spend_ AS (
 		SELECT *
 		FROM (
@@ -87,8 +86,11 @@ spend AS (
 				dois_prod_raw.partner_disposition_reports
 			WHERE
 				date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-					BETWEEN (SELECT st FROM date_params)
-						AND (SELECT date_add('day', 1, ed) FROM date_params)
+					BETWEEN (SELECT st AT TIME ZONE 'US/Pacific' FROM date_params)
+						AND (SELECT date_add('day', 1, ed AT TIME ZONE 'US/Pacific') FROM date_params)
+				AND NOT at_timezone(date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d'), 'US/Pacific')
+					BETWEEN TIMESTAMP '2026-02-03 00:00:00 US/Pacific'
+						AND TIMESTAMP '2026-02-09 23:59:59 US/Pacific'
 				AND strpos(file_name, '5k_Lead_Level_Spend') > 0
 		) q
 		WHERE
@@ -104,11 +106,11 @@ spend AS (
 			uuid,
 			click_date,
 
-			-- account_name,
-			-- sub_account_uuid,
+			account_name,
+			sub_account_uuid,
 			spend,
 			-- data_tz,
-			-- file_name,
+			file_name,
 			-- partner_id,
 			-- max_date,
 			-- created_at,
@@ -149,8 +151,11 @@ bid AS (
 				dois_prod_processed_disposition_reports_parquet.even_financial
 			WHERE
 				date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d')
-					BETWEEN (SELECT st FROM date_params)
-						AND (SELECT date_add('day', 1, ed) FROM date_params)
+					BETWEEN (SELECT st AT TIME ZONE 'US/Pacific' FROM date_params)
+						AND (SELECT date_add('day', 1, ed AT TIME ZONE 'US/Pacific') FROM date_params)
+				AND NOT at_timezone(date_parse(concat(year, '-', month, '-', day), '%Y-%m-%d'), 'US/Pacific')
+					BETWEEN TIMESTAMP '2026-02-03 00:00:00 US/Pacific'
+						AND TIMESTAMP '2026-02-09 23:59:59 US/Pacific'
 				AND strpos(file_name, 'Second_Look_Demand_Reporting_-_5KFunds') > 0
 		) q
 		WHERE
@@ -172,6 +177,7 @@ bid AS (
 			request_date,
 			account_name,
 			sub_account_uuid,
+			file_name,
 			REGEXP_EXTRACT(file_name, '(5KFunds.*?)_[-0-9]{10}', 1)			AS file_group,
 			partner_id,
 			max_date,
@@ -209,12 +215,10 @@ dat AS (
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
 				COALESCE(
-					array_min(
-						transform(
-							CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, JSON>)),
-							x -> CAST(element_at(x, 'id') AS bigint)
-						)
-					),
+					array_min(transform(
+						CAST(json_extract(flags_previous_applications, '$') AS ARRAY(map<varchar, JSON>)),
+						x -> CAST(element_at(x, 'id') AS bigint)
+					)),
 					id
 				) AS original_application_id,
 				data_phone,
@@ -238,11 +242,9 @@ dat AS (
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
 				AND (
-					(
-						affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-					) OR (
-						ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
-					)
+					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
+					OR
+					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
 				)
 		) q
 			LEFT JOIN
@@ -287,7 +289,9 @@ dat AS (
 				c.boosted,
 				c.price + c.price_adjustment AS rev,
 				c.payout,
-				if(c.evaluate_redirect = true, c.redirect_status_name, 'not evaluated') as redirect_status,
+				url_extract_parameter(c.redirect_url, 'acid') AS redirect_param_acid,
+				url_extract_parameter(c.redirect_url, 'subid') AS redirect_param_subid,
+				if(c.evaluate_redirect = true, c.redirect_status_name, 'not evaluated') AS redirect_status,
 				c.funded_at,
 				prule.type_name AS payrule,
 				ROW_NUMBER() OVER(PARTITION BY c.id ORDER BY c.updated_at DESC) AS row_number
@@ -358,6 +362,8 @@ dat AS (
 		cnv.boosted,
 		cnv.rev,
 		cnv.payout,
+		cnv.redirect_param_acid,
+		cnv.redirect_param_subid,
 		cnv.redirect_status,
 		cnv.payrule,
 		cnv.created_at					AS cnv_dt,
@@ -411,6 +417,8 @@ mrg AS (
 			mkt.campaign						mkt_campaign,
 			mkt.rev								mkt_revenue,
 			mkt.payout							mkt_payout,
+			mkt.redirect_param_acid				mkt_redirect_param_acid,
+			mkt.redirect_param_subid			mkt_redirect_param_subid,
 			mkt.redirect_status					mkt_redirect_status,
 			mkt.payrule							mkt_payrule,
 			-- demo
@@ -551,6 +559,7 @@ mrg AS (
 			LEFT JOIN dat_hyb hyb1	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
 										AND hyb1.hyb_id > mkt_id
 										AND hyb1.hyb_x_clickid = mkt_uuid
+										AND hyb1.hyb_client_affiliate_campaign_id = mkt_redirect_param_acid
 	)
 
 	SELECT
@@ -581,6 +590,8 @@ mrg AS (
 		mrg1.mkt_campaign,
 		mrg1.mkt_revenue,
 		mrg1.mkt_payout,
+		mrg1.mkt_redirect_param_acid,
+		mrg1.mkt_redirect_param_subid,
 		mrg1.mkt_redirect_status,
 		mrg1.mkt_payrule,
 		mrg1.mkt_data_email,
@@ -645,10 +656,11 @@ mrg AS (
 	FROM
 		mrg1
 		LEFT JOIN dat_hyb hyb2	ON mrg1.hyb_id IS NULL -- only join cases where we didn't already find a match via x_clickid
-									AND mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
-									AND hyb2.hyb_id > mkt_id
+									AND mrg1.mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+									AND hyb2.hyb_id > mrg1.mkt_id
 									AND hyb2.hyb_x_clickid IS NULL
-									AND hyb2.hyb_data_email = mkt_data_email
+									AND hyb2.hyb_data_email = mrg1.mkt_data_email
+									AND hyb2.hyb_client_affiliate_campaign_id = mrg1.mkt_redirect_param_acid
 									AND mkt_trk_private = element_at(split(hyb2.hyb_trk_private, ':'), -1)
 		LEFT JOIN dat_honly ON honly_origin_log_id = mrg1.hyb_router_log_id
 )
@@ -661,12 +673,13 @@ SELECT
 	CAST(bid.offer_clicked AS INTEGER)								bid_offer_clicked,
 	bid.offer_rank													bid_offer_rank,
 	bid.bid_price_dollars											bid_price_dollars,
-	-- bid.file_group												bid_file_group,
+	bid.file_name													bid_file_name,
 
 	CAST(bid_ht.won_bid AS INTEGER)									bid_ht_won,
 	CAST(bid_ht.offer_clicked AS INTEGER)							bid_ht_offer_clicked,
 	bid_ht.offer_rank												bid_ht_offer_rank,
 	bid_ht.bid_price_dollars										bid_ht_price_dollars,
+	bid_ht.file_name												bid_ht_file_name,
 
 	COALESCE(bid.account_name,		bid_ht.account_name)			bid_account_name,
 	COALESCE(bid.sub_account_uuid,	bid_ht.sub_account_uuid)		bid_sub_account_uuid,
@@ -676,10 +689,14 @@ SELECT
 	COALESCE(bid.request_date,		bid_ht.request_date)			bid_request_dt,
 	COALESCE(bid.data_tz,			bid_ht.data_tz)					bid_data_tz,
 
-	spend.click_date,
-	spend.spend,
+	ll_spend.account_name											spend_account_name,
+	ll_spend.sub_account_uuid										spend_sub_account_uuid,
+	ll_spend.file_name												spend_file_name,
+	ll_spend.click_date												spend_click_date,
+	ll_spend.spend,
 
 	mrg.*,
+
 	dim_affiliate_mkt.name											mkt_affiliate,
 	dim_affiliate_mkt.client_id										mkt_client_id,
 	dim_affiliate_hyb.name											hyb_affiliate,
@@ -701,23 +718,28 @@ SELECT
 	date_diff('second', mrg.mkt_app_dt, bid.request_date)								t_mkt_to_bid,
 	date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)							t_mkt_to_bid_ht,
 	mrg.mkt_payout - bid.bid_price_dollars												bid_price_error,
-	mrg.mkt_payout - spend.spend														spend_error
+	mrg.mkt_payout - ll_spend.spend														spend_error
 FROM
 	mrg
 	LEFT JOIN bid			ON bid.uuid = mrg.mkt_client_application_id
 							AND bid.file_group = '5KFunds'
 							AND mrg.mkt_cnv_status IN (4, 5)
-							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
-							AND abs(date_diff('second', mrg.mkt_app_dt, bid.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
+							AND ABS(mrg.mkt_payout - bid.bid_price_dollars) <= 0.05						-- 5 cent slack between relevant bid amount and mkt_payout
+							AND ABS(date_diff('second', mrg.mkt_app_dt, bid.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
 	LEFT JOIN bid bid_ht	ON bid_ht.uuid = mrg.mkt_client_application_id
 							AND bid_ht.file_group = '5KFunds_Higher_Tier'
 							AND mrg.mkt_cnv_status IN (4, 5)
-							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
-							AND abs(date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
-	LEFT JOIN spend			ON spend.uuid = mrg.mkt_client_application_id
-							AND date_diff('day', spend.click_date, date(mrg.mkt_app_dt AT TIME ZONE 'US/Pacific')) = 0
+							AND ABS(mrg.mkt_payout - bid_ht.bid_price_dollars) <= 0.05					-- 5 cent slack between relevant bid amount and mkt_payout
+							AND ABS(date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
+	LEFT JOIN ll_spend		ON ll_spend.uuid = mrg.mkt_client_application_id
+							AND abs(date_diff('day', ll_spend.click_date, date(mrg.mkt_app_dt AT TIME ZONE 'US/Pacific'))) <= 2
 							AND mrg.mkt_cnv_status IN (4, 5)
-							AND mrg.mkt_revenue = 0														-- avoids the case where we sell to tighterWallet directly
+							AND ABS(mrg.mkt_payout - ll_spend.spend) <= 0.05							-- 5 cent slack between spend amount and mkt_payout
+							AND NOT (																	-- only join where we already know the bid clicked, or don't know they didn't click
+								COALESCE(bid.offer_clicked, TRUE) = FALSE
+								AND
+								COALESCE(bid_ht.offer_clicked, TRUE) = FALSE
+							)
 
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	dim_affiliate_mkt	ON dim_affiliate_mkt.id = mkt_affiliate_id
 	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	dim_affiliate_hyb	ON dim_affiliate_hyb.id = hyb_affiliate_id
