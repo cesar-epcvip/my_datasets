@@ -1,19 +1,19 @@
-/* marketplace - even - v0.0.16
+/* marketplace - even - v0.1.0
 *	Cesar
-*	2026-02-19
+*	2026-02-25
 */
 
 WITH
 date_params AS (
 	SELECT
 		-- TIMESTAMP '2026-02-11 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
-		IF (NOW() > TIMESTAMP '2026-02-24 18:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-25 16:00:00 US/Pacific',
 			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
 		-- TIMESTAMP '2026-02-17 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
-		IF (NOW() > TIMESTAMP '2026-02-24 18:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-25 16:00:00 US/Pacific',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed
@@ -274,9 +274,10 @@ dat AS (
 		WHERE row_number = 1
 			AND x_clickid IS NOT NULL
 	),
-	cnv AS (
+	cnv_ AS (
 		SELECT
-			q.*
+			q.*,
+			ROW_NUMBER() OVER(PARTITION BY q.application_id ORDER BY q.id DESC) AS ith_cnv
 		FROM (
 			SELECT
 				c.id,
@@ -307,9 +308,45 @@ dat AS (
 					OR
 					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
 				)
+				AND application_id IN (SELECT DISTINCT id FROM app)
 		) q
-			JOIN (SELECT DISTINCT id FROM app) a ON a.id = q.application_id
 		WHERE row_number = 1
+	),
+	cnv AS (
+		SELECT
+			cnv_.id,
+			cnv_.status,
+			cnv_.created_at,
+			cnv_.application_id,
+			cnv_.partner_id,
+			cnv_.integration_id,
+			cnv_.campaign_id,
+			cnv_.boosted,
+			cnv_.rev,
+			cnv_.payout,
+			cnv_.redirect_param_acid,
+			cnv_.redirect_param_subid,
+			cnv_.redirect_status,
+			cnv_.funded_at,
+			cnv_.payrule,
+
+			more_cnv.ct AS more_ct,
+			more_cnv.rev AS more_rev,	-- this would include any revenue from boost
+			more_cnv.payout AS more_payout
+		FROM
+			cnv_
+			LEFT JOIN (
+				SELECT
+					application_id,
+					SUM(rev) rev,
+					SUM(payout) payout,
+					COUNT(id) ct
+				FROM cnv_
+				WHERE ith_cnv > 1
+				GROUP BY 1
+			) more_cnv ON more_cnv.application_id = cnv_.application_id
+		WHERE
+			ith_cnv = 1
 	)
 
 	SELECT
@@ -362,14 +399,15 @@ dat AS (
 		cnv.boosted,
 		cnv.rev,
 		cnv.payout,
+		cnv.more_ct,
+		cnv.more_rev,
+		cnv.more_payout,
 		cnv.redirect_param_acid,
 		cnv.redirect_param_subid,
 		cnv.redirect_status,
 		cnv.payrule,
 		cnv.created_at					AS cnv_dt,
-		cnv.funded_at,
-
-		ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.id DESC) AS ith_cnv
+		cnv.funded_at
 	FROM
 		app
 		LEFT JOIN cnv ON cnv.application_id = app.id
@@ -417,6 +455,7 @@ mrg AS (
 			mkt.campaign						mkt_campaign,
 			mkt.rev								mkt_revenue,
 			mkt.payout							mkt_payout,
+			mkt.more_ct							mkt_more_ct,
 			mkt.redirect_param_acid				mkt_redirect_param_acid,
 			mkt.redirect_param_subid			mkt_redirect_param_subid,
 			mkt.redirect_status					mkt_redirect_status,
@@ -462,7 +501,6 @@ mrg AS (
 			-- cnv
 			hyb.cnv_id							hyb_cnv_id,
 			hyb.cnv_dt							hyb_cnv_dt,
-			hyb.ith_cnv							hyb_ith_cnv,
 			hyb.funded_at						hyb_funded_at,
 			hyb.cnv_vertical_id					hyb_cnv_vertical_id,
 			hyb.partner_id						hyb_partner_id,
@@ -472,6 +510,9 @@ mrg AS (
 			hyb.rev								hyb_revenue,
 			hyb.boosted							hyb_boosted,
 			hyb.payout							hyb_payout,
+			hyb.more_ct							hyb_more_ct,
+			hyb.more_rev						hyb_more_rev,
+			hyb.more_payout						hyb_more_payout,
 			hyb.redirect_status					hyb_redirect_status,
 			hyb.payrule							hyb_payrule,
 			-- demo
@@ -529,7 +570,6 @@ mrg AS (
 			-- -- cnv
 			-- dat.cnv_id							honly_cnv_id,
 			-- dat.cnv_dt							honly_cnv_dt,
-			-- dat.ith_cnv							honly_ith_cnv,
 			-- dat.funded_at						honly_funded_at,
 			-- dat.cnv_vertical_id					honly_cnv_vertical_id,
 			-- dat.partner_id						honly_partner_id,
@@ -590,6 +630,7 @@ mrg AS (
 		mrg1.mkt_campaign,
 		mrg1.mkt_revenue,
 		mrg1.mkt_payout,
+		mrg1.mkt_more_ct,
 		mrg1.mkt_redirect_param_acid,
 		mrg1.mkt_redirect_param_subid,
 		mrg1.mkt_redirect_status,
@@ -627,7 +668,6 @@ mrg AS (
 		COALESCE(mrg1.hyb_min_price,					hyb2.hyb_min_price)						AS hyb_min_price,
 		COALESCE(mrg1.hyb_cnv_id,						hyb2.hyb_cnv_id)						AS hyb_cnv_id,
 		COALESCE(mrg1.hyb_cnv_dt,						hyb2.hyb_cnv_dt)						AS hyb_cnv_dt,
-		COALESCE(mrg1.hyb_ith_cnv,						hyb2.hyb_ith_cnv)						AS hyb_ith_cnv,
 		COALESCE(mrg1.hyb_funded_at,					hyb2.hyb_funded_at)						AS hyb_funded_at,
 		COALESCE(mrg1.hyb_cnv_vertical_id,				hyb2.hyb_cnv_vertical_id)				AS hyb_cnv_vertical_id,
 		COALESCE(mrg1.hyb_partner_id,					hyb2.hyb_partner_id)					AS hyb_partner_id,
@@ -637,6 +677,9 @@ mrg AS (
 		COALESCE(mrg1.hyb_revenue,						hyb2.hyb_revenue)						AS hyb_revenue,
 		COALESCE(mrg1.hyb_boosted,						hyb2.hyb_boosted)						AS hyb_boosted,
 		COALESCE(mrg1.hyb_payout,						hyb2.hyb_payout)						AS hyb_payout,
+		COALESCE(mrg1.hyb_more_ct,						hyb2.hyb_more_ct)						AS hyb_more_ct,
+		COALESCE(mrg1.hyb_more_rev,						hyb2.hyb_more_rev)						AS hyb_more_rev,
+		COALESCE(mrg1.hyb_more_payout,					hyb2.hyb_more_payout)					AS hyb_more_payout,
 		COALESCE(mrg1.hyb_redirect_status,				hyb2.hyb_redirect_status)				AS hyb_redirect_status,
 		COALESCE(mrg1.hyb_payrule,						hyb2.hyb_payrule)						AS hyb_payrule,
 		COALESCE(mrg1.hyb_data_email,					hyb2.hyb_data_email)					AS hyb_data_email,
@@ -666,8 +709,8 @@ mrg AS (
 )
 
 SELECT
-	COALESCE(mrg.mkt_app_dt, bid.request_date, bid_ht.request_date)	last_date,
-	COALESCE(mrg.mkt_client_application_id, bid.uuid, bid_ht.uuid)	bid_uuid,
+	COALESCE(mrg.mkt_app_dt, bid.request_date, bid_ht.request_date, ll_spend.click_date)	last_date,
+	COALESCE(mrg.mkt_client_application_id, bid.uuid, bid_ht.uuid, ll_spend.uuid)			bid_uuid,
 
 	CAST(bid.won_bid AS INTEGER)									bid_won,
 	CAST(bid.offer_clicked AS INTEGER)								bid_offer_clicked,
@@ -731,7 +774,7 @@ FROM
 							AND mrg.mkt_cnv_status IN (4, 5)
 							AND ABS(mrg.mkt_payout - bid_ht.bid_price_dollars) <= 0.05					-- 5 cent slack between relevant bid amount and mkt_payout
 							AND ABS(date_diff('second', mrg.mkt_app_dt, bid_ht.request_date)) < 300		-- 5 minute grace period between marketplace bid and request_date
-	LEFT JOIN ll_spend		ON ll_spend.uuid = mrg.mkt_client_application_id
+	FULL OUTER JOIN ll_spend ON ll_spend.uuid = mrg.mkt_client_application_id
 							AND abs(date_diff('day', ll_spend.click_date, date(mrg.mkt_app_dt AT TIME ZONE 'US/Pacific'))) <= 2
 							AND mrg.mkt_cnv_status IN (4, 5)
 							AND ABS(mrg.mkt_payout - ll_spend.spend) <= 0.05							-- 5 cent slack between spend amount and mkt_payout
