@@ -1,22 +1,59 @@
-/* marketplace - even - v0.1.0
-*	Cesar
-*	2026-02-25
-*/
+/* marketplace - even - v0.1.1
+ *	Cesar
+ *	2026-02-25
+ *
+ *
+ *	|-- Merged ----------------
+ *	|	
+ *	|	|-- Marketplace Lead --
+ *	|	|	Application ([e.g.](https://hub.epcvip.com/dois/reports/lead-search/e4ccbb8b-bf19-4122-bbbb-721ff607130b) from 2026-01-20)
+ *	|	|		↑
+ *	|	|	Conversion (this places the bid)
+ *	|	|----------------------
+ *	|	
+ *	|		↑
+ *	|	
+ *	|	|------- Result -------
+ *	|	|	Application ([e.g.](https://hub.epcvip.com/dois/reports/lead-search/a1596b24-3d84-4917-91cd-518329d35b99) from 2026-02-15)
+ *	|	|		↑
+ *	|	|	Conversion (revenue.. in theory can be days after app)
+ *	|	|----------------------
+ *	|	
+ *	|--------------------------
+ *
+ *		↑
+ *
+ *	|-- Bid Data --------------
+ *	|
+ *	|--------------------------	
+ *
+ *		⇅
+ *
+ *	|-- Spend Data ------------
+ *	|
+ *	|--------------------------	
+ *
+ */
 
 WITH
 date_params AS (
 	SELECT
 		-- TIMESTAMP '2026-02-11 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
-		IF (NOW() > TIMESTAMP '2026-02-25 16:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-26 14:00:00 US/Pacific',
 			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
 		-- TIMESTAMP '2026-02-17 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
-		IF (NOW() > TIMESTAMP '2026-02-25 16:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-26 14:00:00 US/Pacific',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed
+),
+relevant_affs AS (
+	SELECT id
+	FROM dois_prod_curated_parquet.dim_affiliate
+	WHERE dim_affiliate.name IN ('Even Financial', 'Even Financial - Marketplace Results')
 ),
 prule_timeline AS (
 	WITH
@@ -241,11 +278,7 @@ dat AS (
 				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
-				AND (
-					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-					OR
-					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
-				)
+				AND affiliate_id IN (SELECT id FROM relevant_affs)
 		) q
 			LEFT JOIN
 			dois_prod_curated_parquet.dim_ping_tree ON dim_ping_tree.id = q.ping_tree_id
@@ -303,11 +336,6 @@ dat AS (
 				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT date_add('day', 1, ed) FROM date_params)
-				AND (
-					affiliate_id IN (SELECT id FROM dois_prod_curated_parquet.dim_affiliate WHERE dim_affiliate.name = 'Even Financial - Marketplace Results')
-					OR
-					ping_tree_id IN (SELECT id FROM dois_prod_curated_parquet.dim_ping_tree WHERE dim_ping_tree.vertical_id = 20 AND REGEXP_LIKE(dim_ping_tree.name, '(?i)(( |-)Even)'))
-				)
 				AND application_id IN (SELECT DISTINCT id FROM app)
 		) q
 		WHERE row_number = 1
@@ -383,7 +411,6 @@ dat AS (
 		app.data_loan_reason			AS data_loan_reason,
 
 		req.x_clickid					AS x_clickid,
-		-- json_extract_scalar(json_extract_scalar(req.payload, '$.applicant_data'), '$.x_clickid') AS x_clickid,
 
 		tr_eng.tier_number				AS tr_engagement_tier,
 		tr_eng.name						AS tr_engagement,
