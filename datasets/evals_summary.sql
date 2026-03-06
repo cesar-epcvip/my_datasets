@@ -1,9 +1,28 @@
-/* evals_summary - v0.0.5 - 2025-08-01
+/* evals_summary - v0.1.0
  *  Cesar
- *
- *	- 2025-06-17 - on fridays at 11pm, query pulls a full week, allowing for a periodic dataset cull
+ *	2025-12-03
  */
 WITH
+att AS (
+	SELECT
+		processed,
+		error,
+		timeout,
+		duped,
+		negotitated,
+		approved,
+
+		COUNT(*)						AS attempts,
+		COUNT(DISTINCT application_id)	AS leads
+	FROM
+		dois_prod_curated_parquet.fact_attempt
+	WHERE
+		timezone = 'US_Pacific'
+		AND date_parse(concat(to_iso8601(date), ' ', hour), '%Y-%m-%d %H')
+			BETWEEN TIMESTAMP '2025-12-02 00:00:00'
+				AND TIMESTAMP '2025-12-02 00:59:59'
+	GROUP BY 1
+),
 evals AS (
 	SELECT
 		lookup_context,

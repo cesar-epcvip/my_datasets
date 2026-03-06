@@ -1,4 +1,4 @@
-/* evals_summary_expanded - v0.0.10
+/* evals_summary_expanded - v0.0.11
  *  Cesar
  *	2025-12-22
  */
@@ -21,20 +21,20 @@ conversion as (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
+							>= date_add('hour', -3-1, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
+							>= date_add('hour', -24-1, date_trunc('hour', NOW()))
 					) OR (
 						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
 						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
 						AND minute(NOW()) > 30
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
+							>= date_add('hour', -24-1, date_trunc('day', NOW()))
 					)
 				)
 		) att
@@ -49,6 +49,7 @@ application as (
 		app.request_id,
 		-- try(cast(app.data_client_reference_id_3 as integer)) as epcvip_camp_id,
 		-- try(cast(app.data_client_reference_id_2 as integer)) as adchain_id
+		app.engagement_payout_rule,
 		NULL as epcvip_camp_id,
 		NULL as adchain_id
 	FROM
@@ -60,6 +61,7 @@ application as (
 				data_client_application_lookup_context,
 				-- data_client_reference_id_3,
 				-- data_client_reference_id_2,
+				TRY(from_base(element_at(split(data_client_click_id, '~'), 3), 10))	AS engagement_payout_rule,
 				row_number() over (partition by id order by updated_at desc) as row_number
 			from
 				dois_prod_processed_parquet.application_normalized
@@ -67,20 +69,20 @@ application as (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
+							>= date_add('hour', -3-1, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
+							>= date_add('hour', -24-1, date_trunc('hour', NOW()))
 					) OR (
 						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
 						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
 						AND minute(NOW()) > 30
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
+							>= date_add('hour', -24-1, date_trunc('day', NOW()))
 					)
 				)
 		) app
@@ -105,12 +107,12 @@ request AS (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -3, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -24, date_trunc('hour', NOW()))
 					) OR (
@@ -155,6 +157,7 @@ campaign_evaluation_result as (
 		eval.end_time,
 		
 		-- this returns the relevant conversion for this attempt (it will be 1 for evals up to the first conversion)
+		-- TODO - how does this handle cases that have no conversion?
 		MIN(cnv.ith_cnv) OVER(PARTITION BY eval.application_id ORDER BY eval.sequence_number DESC) AS ith_cnv
 	FROM
 		(
@@ -182,12 +185,12 @@ campaign_evaluation_result as (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -3, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -24, date_trunc('hour', NOW()))
 					) OR (
@@ -227,12 +230,12 @@ att_prequal as (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -3, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -24, date_trunc('hour', NOW()))
 					) OR (
@@ -273,12 +276,12 @@ attempt as (
 				(
 					(
 						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -3, date_trunc('hour', NOW()))
 					) OR (
 						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-22 16:00:00 US/Pacific'
+						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
 						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 							>= date_add('hour', -24, date_trunc('hour', NOW()))
 					) OR (
@@ -326,7 +329,7 @@ dat AS (
 				trim(regexp_extract(cer.reason, '(?i)error:(.+)$', 1)),
 				'".+?"', '..'
 			),
-			'(Rate: .+?%\.)|(Id: .+?\.)|((?<=Postal code is not valid):.+$)|((?<=Application has an active bid.)+$)', '..'
+			'((?i)uuid: ?[a-f0-9-]+)|(\(public:.+?, private:.+\))|(Rate: .+?%\.)|(Id: .+?\.)|((?<=Postal code is not valid):.+$)|((?<=Application has an active bid.)+$)', '..'
 		) AS reason,
 
 		cer.status_name = 'approved'		AS eval_approved,
@@ -359,6 +362,8 @@ dat AS (
 		att.expedited						AS att_expedited,
 		att.negotiated						AS att_negotiated,
 		att.processed						AS att_processed,
+		
+		tr_eng.tier_number					AS engagement_tier,
 
 		count(cer.uuid)						AS ct,
 		--	filter(array_agg(distinct app.uuid), el -> el is not null) as list_uuid
@@ -370,10 +375,13 @@ dat AS (
 		LEFT JOIN att_prequal preq	on(preq.application_id = cer.application_id AND preq.integration_id = cer.integration_id AND cer.status_name = 'approved')
 		LEFT JOIN request req		on(req.id = app.request_id)
 		LEFT JOIN attempt att		on(att.application_id = cer.application_id AND att.campaign_id = cer.campaign_id)
+
+		LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule
+		LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
 	GROUP BY
 		01, 02, 03, 04, 05, 06, 07, 08, 09, 10,
 		11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-		21, 22, 23, 24, 25, 26, 27, 28
+		21, 22, 23, 24, 25, 26, 27, 28, 29
 )
 
 
