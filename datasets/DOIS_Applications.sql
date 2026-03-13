@@ -1,6 +1,6 @@
-/* DOIS Applications - v0.0.3
+/* DOIS Applications - v0.0.4
 *	@Author: Cesar
-*	@Updated: 2026-03-11
+*	@Updated: 2026-03-12
 *	Intended as a replacement for 'DOIS Data from App_Normalized' dataset
 */
 
@@ -12,14 +12,14 @@ date_params AS (
 
 		-- original dataset pulls app_dt >= date_trunc('day', date_add('day', -31, now()))
 		
-		IF (NOW() < TIMESTAMP '2026-03-11 11:00:00 US/Pacific',
-			date_add('day',   -61, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('hour',   -3, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		IF (NOW() < TIMESTAMP '2026-03-12 18:00:00 US/Pacific',
+			date_format(date_add('day',   -31, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H'),
+			date_format(date_add('hour',   -4, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H')
 		) AS st,
 
-		IF (NOW() < TIMESTAMP '2026-03-11 11:00:00 US/Pacific',
-			date_add('hour',   -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		IF (NOW() < TIMESTAMP '2026-03-12 18:00:00 US/Pacific',
+			date_format(date_add('hour',   -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H'),
+			date_format(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H')
 		) AS ed
 ),
 
@@ -147,7 +147,7 @@ app__cnv AS (
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM dois_prod_processed_parquet.application_normalized
 			WHERE
-				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				concat(year, '-', month, '-', day, ' ', hour)
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
 		) q
@@ -179,7 +179,7 @@ app__cnv AS (
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM dois_prod_processed_parquet.conversion
 			WHERE
-				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				concat(year, '-', month, '-', day, ' ', hour)
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
 				AND test = false
@@ -220,7 +220,7 @@ fnd__app AS (
 	WITH
 	cnv_fnd AS (
 		SELECT
-			*,
+			q.*,
 			NULL AS n_cnv,
 			NULL AS nth_cnv
 		FROM (
@@ -244,13 +244,20 @@ fnd__app AS (
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM dois_prod_processed_parquet.conversion_funded
 			WHERE
-				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				concat(year, '-', month, '-', day, ' ', hour)
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
-				AND id NOT IN (SELECT cnv_id FROM app__cnv WHERE fnd_dt IS NOT NULL)
 				AND test = false
 		) q
-		WHERE row_number = 1
+		WHERE
+			row_number = 1
+		--	LEFT JOIN (
+		--		SELECT DISTINCT cnv_id FROM app__cnv WHERE fnd_dt IS NOT NULL
+		--	) already_counted
+		--		ON already_counted.cnv_id = q.cnv_id
+		--	WHERE
+		--		row_number = 1
+		--		AND already_counted.cnv_id IS NULL  -- keep only rows with no match
 	),
 	app_sieve AS (
 		SELECT
@@ -434,9 +441,15 @@ SELECT
 	dim_partner.name			AS partner
 FROM
 	(
-		SELECT * FROM fnd__app
-		UNION
-		SELECT * FROM app__cnv
+		SELECT app__cnv.*
+		FROM app__cnv
+
+		UNION ALL
+		SELECT fnd__app.*
+		FROM fnd__app
+			LEFT JOIN (SELECT DISTINCT cnv_id FROM app__cnv WHERE fnd_dt IS NOT NULL) already_counted
+				ON already_counted.cnv_id = fnd__app.cnv_id
+		WHERE already_counted.cnv_id IS NULL
 	) dat
 	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree ON dim_ping_tree.id = dat.ping_tree_id
 	LEFT JOIN dois_prod_curated_parquet.dim_campaign ON dim_campaign.id = dat.campaign_id
