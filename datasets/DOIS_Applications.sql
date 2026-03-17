@@ -1,23 +1,26 @@
-/* DOIS Applications - v0.0.4
+/* DOIS Applications - v0.0.5
 *	@Author: Cesar
-*	@Updated: 2026-03-12
+*	@Updated: 2026-03-16
 *	Intended as a replacement for 'DOIS Data from App_Normalized' dataset
 */
 
 WITH
+options AS (
+	SELECT NOW() < TIMESTAMP '2026-03-16 17:30:00 US/Pacific' AS backfill
+),
 date_params AS (
 	SELECT
-		-- TIMESTAMP '2026-03-01 12:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
-		-- TIMESTAMP '2026-03-01 12:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
+		-- date_format(TIMESTAMP '2026-03-04 00:00:00 US/Pacific' AT TIME ZONE 'UTC', '%Y-%m-%d %H') AS st,
+		-- date_format(TIMESTAMP '2026-03-04 23:59:59 US/Pacific' AT TIME ZONE 'UTC', '%Y-%m-%d %H') AS ed
 
 		-- original dataset pulls app_dt >= date_trunc('day', date_add('day', -31, now()))
 		
-		IF (NOW() < TIMESTAMP '2026-03-12 18:00:00 US/Pacific',
-			date_format(date_add('day',   -31, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H'),
-			date_format(date_add('hour',   -4, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H')
+		IF ((SELECT backfill FROM options),
+			date_format(date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H'),
+			date_format(date_add('hour',   -3, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H')
 		) AS st,
 
-		IF (NOW() < TIMESTAMP '2026-03-12 18:00:00 US/Pacific',
+		IF ((SELECT backfill FROM options),
 			date_format(date_add('hour',   -2, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H'),
 			date_format(date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC', '%Y-%m-%d %H')
 		) AS ed
@@ -32,7 +35,7 @@ app__cnv AS (
 			app_uuid,
 			app_dt,
 			dois_applicant_id,
-			status_name,
+			app_status,
 			TRY(from_base(element_at(data_client_click_id, 1), 10))	AS private_tracking_code,
 			TRY(from_base(element_at(data_client_click_id, 2), 16)) AS router_log_id,
 			TRY(from_base(element_at(data_client_click_id, 3), 10))	AS engagement_payout_rule,
@@ -83,7 +86,7 @@ app__cnv AS (
 				uuid			AS app_uuid,
 				created_at		AS app_dt,
 				applicant_id	AS dois_applicant_id,
-				status_name,
+				status			AS app_status,
 
 				/*TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
@@ -164,10 +167,12 @@ app__cnv AS (
 				application_id,
 				created_at		AS cnv_dt,
 				funded_at		AS fnd_dt,
-				status_name		AS cnv_status,
+				status			AS cnv_status,
 				partner_id,
 				campaign_id,
 				integration_vertical_id,
+				client_payout_rule_id,
+				campaign_payout_rule_id,
 				-- tracking_code_id,
 				-- affiliate_id,
 
@@ -200,6 +205,8 @@ app__cnv AS (
 		cnv.partner_id,
 		cnv.campaign_id,
 		cnv.integration_vertical_id,
+		cnv.client_payout_rule_id,
+		cnv.campaign_payout_rule_id,
 		cnv.price,
 		cnv.price_adj,
 		cnv.payout,
@@ -207,8 +214,8 @@ app__cnv AS (
 		cnv.nth_cnv,
 		cnv.cnv_part,
 
-		true				AS app_ct,
-		cnv_id IS NOT NULL	AS cnv_ct
+		CAST(1 AS tinyint)					AS app_ct,
+		CAST(cnv_id IS NOT NULL AS tinyint)	AS cnv_ct
 	FROM
 		app
 		LEFT JOIN cnv ON cnv.application_id = app.app_id
@@ -229,10 +236,12 @@ fnd__app AS (
 				application_id,
 				created_at		AS cnv_dt,
 				funded_at		AS fnd_dt,
-				status_name		AS cnv_status,
+				status			AS cnv_status,
 				partner_id,
 				campaign_id,
 				integration_vertical_id,
+				client_payout_rule_id,
+				campaign_payout_rule_id,
 				-- tracking_code_id,
 				-- affiliate_id,
 
@@ -247,30 +256,11 @@ fnd__app AS (
 				concat(year, '-', month, '-', day, ' ', hour)
 					BETWEEN (SELECT st FROM date_params)
 						AND (SELECT ed FROM date_params)
+				AND created_at != funded_at
 				AND test = false
 		) q
 		WHERE
 			row_number = 1
-		--	LEFT JOIN (
-		--		SELECT DISTINCT cnv_id FROM app__cnv WHERE fnd_dt IS NOT NULL
-		--	) already_counted
-		--		ON already_counted.cnv_id = q.cnv_id
-		--	WHERE
-		--		row_number = 1
-		--		AND already_counted.cnv_id IS NULL  -- keep only rows with no match
-	),
-	app_sieve AS (
-		SELECT
-			date_format(part, '%Y') yr,
-			date_format(part, '%m') mo,
-			date_format(part, '%d') dy,
-			date_format(part, '%H') hr
-		FROM (
-			SELECT date_trunc('hour', cnv_dt) part FROM cnv_fnd GROUP BY 1
-			UNION ALL
-			SELECT date_add('hour', -1, date_trunc('hour', cnv_dt)) part FROM cnv_fnd GROUP BY 1
-		) cc
-		GROUP BY 1,2,3,4
 	),
 	app_fnd AS (
 		SELECT
@@ -278,7 +268,7 @@ fnd__app AS (
 			app_uuid,
 			app_dt,
 			dois_applicant_id,
-			status_name,
+			app_status,
 			TRY(from_base(element_at(data_client_click_id, 1), 10))	AS private_tracking_code,
 			TRY(from_base(element_at(data_client_click_id, 2), 16)) AS router_log_id,
 			TRY(from_base(element_at(data_client_click_id, 3), 10))	AS engagement_payout_rule,
@@ -329,7 +319,7 @@ fnd__app AS (
 				uuid			AS app_uuid,
 				created_at		AS app_dt,
 				applicant_id	AS dois_applicant_id,
-				status_name,
+				status			AS app_status,
 
 				/*TRY(from_base(element_at(split(data_client_click_id, '~'), 1), 10))	AS private_tracking_code,
 				TRY(from_base(element_at(split(data_client_click_id, '~'), 2), 16)) AS router_log_id,
@@ -392,11 +382,35 @@ fnd__app AS (
 				date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H') app_part,
 				ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 			FROM dois_prod_processed_parquet.application_normalized
-				JOIN app_sieve ON
+				JOIN (
+					SELECT
+						date_format(part, '%Y') yr,
+						date_format(part, '%m') mo,
+						date_format(part, '%d') dy,
+						date_format(part, '%H') hr
+					FROM (
+						SELECT date_trunc('hour', cnv_dt) part FROM cnv_fnd GROUP BY 1
+						UNION ALL
+						SELECT date_add('hour', -1, date_trunc('hour', cnv_dt)) part FROM cnv_fnd GROUP BY 1
+						UNION ALL
+						SELECT date_add('hour', -2, date_trunc('hour', cnv_dt)) part FROM cnv_fnd GROUP BY 1
+					) cc
+					GROUP BY 1,2,3,4
+				) app_sieve ON
 					app_sieve.yr = application_normalized.year AND
 					app_sieve.mo = application_normalized.month AND
 					app_sieve.dy = application_normalized.day AND
 					app_sieve.hr = application_normalized.hour
+			WHERE
+				status = 5	-- approved
+				AND (
+					(SELECT backfill = false FROM options)
+					OR (
+						year = '2025' AND month IN ('03', '04', '05', '06', '07', '08', '09', '10', '11', '12')
+						OR
+						year = '2026' AND month IN ('01', '02', '03')
+					)
+				)
 		) q
 		WHERE row_number = 1
 	)
@@ -414,6 +428,8 @@ fnd__app AS (
 		cnv_fnd.partner_id,
 		cnv_fnd.campaign_id,
 		cnv_fnd.integration_vertical_id,
+		cnv_fnd.client_payout_rule_id,
+		cnv_fnd.campaign_payout_rule_id,
 		cnv_fnd.price,
 		cnv_fnd.price_adj,
 		cnv_fnd.payout,
@@ -421,11 +437,47 @@ fnd__app AS (
 		cnv_fnd.nth_cnv,
 		cnv_fnd.cnv_part,
 
-		false				AS app_ct,
-		cnv_id IS NOT NULL	AS cnv_ct
+		CAST(0 AS tinyint)					AS app_ct,
+		CAST(cnv_id IS NOT NULL AS tinyint)	AS cnv_ct
 	FROM
 		cnv_fnd
 		LEFT JOIN app_fnd ON app_fnd.app_id = cnv_fnd.application_id
+),
+
+/* construct a payrule timeline */
+prule_timeline AS (
+	WITH
+	prule AS (
+		SELECT
+			id,
+			campaign_id,
+			updated_at,
+			created_at,
+			type_name,
+			rate,
+			rate_type,
+
+			COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
+			fund_rate,
+			fund_rate_type,
+			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at ASC) AS row_number
+		FROM
+			dois_prod_processed_parquet.campaign_payout_rule
+	)
+	SELECT
+		p1.id,
+		p1.campaign_id,
+		p1.type_name,
+		p1.rate,
+		p1.rate_type,
+		p1.has_fund_settings,
+		p1.fund_rate,
+		p1.fund_rate_type,
+		if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
+		p2.updated_at AS dt_end
+	FROM
+		prule p1
+		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
 )
 
 SELECT
@@ -437,8 +489,16 @@ SELECT
 	dim_affiliate.client_id		AS client_id,
 	dim_ping_tree.vertical_id	AS vertical_id,
 	dim_ping_tree.name			AS ping_tree,
+	dim_partner.name			AS partner,
 	dim_campaign.name			AS campaign,
-	dim_partner.name			AS partner
+	dim_campaign.threshold		AS threshold,
+	dim_campaign.tier_threshold	AS tier_threshold,
+
+	prl.type_name				AS cpg_payrule,
+	
+	tr_eng.tier_number			AS tr_engagement_tier,
+	tr_eng.name					AS tr_engagement,
+	tr_camp.name				AS tr_campaign
 FROM
 	(
 		SELECT app__cnv.*
@@ -451,7 +511,13 @@ FROM
 				ON already_counted.cnv_id = fnd__app.cnv_id
 		WHERE already_counted.cnv_id IS NULL
 	) dat
-	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree ON dim_ping_tree.id = dat.ping_tree_id
-	LEFT JOIN dois_prod_curated_parquet.dim_campaign ON dim_campaign.id = dat.campaign_id
-	LEFT JOIN dois_prod_curated_parquet.dim_partner ON dim_partner.id = dat.partner_id
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate ON dim_affiliate.id = dat.affiliate_id
+	LEFT JOIN prule_timeline prl						ON (prl.id = dat.campaign_payout_rule_id
+															AND prl.dt_start <= dat.app_dt
+															AND COALESCE(prl.dt_end > dat.app_dt, TRUE))
+	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree	ON (dim_ping_tree.id = dat.ping_tree_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_campaign	ON (dim_campaign.id = dat.campaign_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_partner		ON (dim_partner.id = dat.partner_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	ON (dim_affiliate.id = dat.affiliate_id)
+	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON (tr_epr.engagement_payout_rule_id = dat.engagement_payout_rule)
+	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON (tr_eng.engagement_id = tr_epr.engagement_id)
+	LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON (tr_camp.campaign_id = tr_eng.campaign_id)
