@@ -1,8 +1,27 @@
-/* evals_summary_expanded - v0.0.11
- *  Cesar
- *	2025-12-22
+/* evals_summary_expanded - v0.1.0
+ *	Cesar
+ *	2026-03-19
  */
 WITH
+options AS (
+	SELECT
+		(NOW() < TIMESTAMP '2026-03-19 11:00:00 US/Pacific')
+		OR
+		(date_format(NOW() AT TIME ZONE 'US/Pacific', '%d %H:') = '15 23:' AND minute(NOW()) > 30)
+			AS backfill
+),
+date_params AS (
+	SELECT
+		IF ((SELECT backfill FROM options),
+			date_format(date_add('hour',  -25, date_trunc('hour', NOW())), '%Y-%m-%d %H'),
+			date_format(date_add('hour',   -4, date_trunc('hour', NOW())), '%Y-%m-%d %H')
+		) AS st,
+
+		IF ((SELECT backfill FROM options),
+			date_format(date_add('hour',   -2, date_trunc('hour', NOW())), '%Y-%m-%d %H'),
+			date_format(date_add('second', -1, date_trunc('hour', NOW())), '%Y-%m-%d %H')
+		) AS ed
+),
 conversion as (
 	select
 		*,
@@ -18,28 +37,12 @@ conversion as (
 			from
 				dois_prod_processed_parquet.conversion
 			where
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3-1, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24-1, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24-1, date_trunc('day', NOW()))
-					)
-				)
-		) att
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
+		) q
 	WHERE
-		att.row_number = 1
+		row_number = 1
 ),
 application as (
 	SELECT
@@ -66,25 +69,9 @@ application as (
 			from
 				dois_prod_processed_parquet.application_normalized
 			where
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3-1, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24-1, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24-1, date_trunc('day', NOW()))
-					)
-				)
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 		) app
 	WHERE
 		app.row_number = 1
@@ -104,25 +91,9 @@ request AS (
 			FROM
 				dois_prod_processed_parquet.request
 			WHERE
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
-					)
-				)
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 				AND route_name = 'api_v2.0_ping_tree_apply'
 		) q
 	WHERE
@@ -155,9 +126,9 @@ campaign_evaluation_result as (
 		eval.step_name,
 		eval.step_level,
 		eval.end_time,
+		cnv.id IS NOT NULL AS is_accepted,
 		
 		-- this returns the relevant conversion for this attempt (it will be 1 for evals up to the first conversion)
-		-- TODO - how does this handle cases that have no conversion?
 		MIN(cnv.ith_cnv) OVER(PARTITION BY eval.application_id ORDER BY eval.sequence_number DESC) AS ith_cnv
 	FROM
 		(
@@ -182,25 +153,9 @@ campaign_evaluation_result as (
 			FROM
 				dois_prod_processed_parquet.campaign_evaluation_result as cer
 			WHERE
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
-					)
-				)
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 		) eval
 		LEFT JOIN conversion cnv on(cnv.application_id = eval.application_id AND cnv.campaign_id = eval.campaign_id)
 	WHERE
@@ -227,25 +182,9 @@ att_prequal as (
 			from
 				dois_prod_processed_parquet.attempt_prequalifier
 			where
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
-					)
-				)
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 		) preq
 	WHERE row_number = 1
 ),
@@ -269,29 +208,16 @@ attempt as (
 				TRY(CAST(approved AS tinyint))			AS approved,
 				TRY(CAST(expedited AS tinyint))			AS expedited,
 
+				TRY(CAST(json_extract_scalar(flags, '$.soft_timeout') = 'true' AS tinyint)) AS is_soft_timeout,
+				TRY(CAST(json_extract_scalar(flags, '$.request_terminate') = 'true' AS tinyint)) AS is_request_terminate,	-- true indicates that the attempt completed after we responded to the affiliate
+
 				row_number() OVER (partition by id order by updated_at desc) AS row_number
 			from
 				dois_prod_processed_parquet.attempt
 			where
-				(
-					(
-						-- periodically update just the past 3 hours or so
-						NOW() > TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -3, date_trunc('hour', NOW()))
-					) OR (
-						-- first run pulls the past day
-						NOW() <= TIMESTAMP '2025-12-23 11:00:00 US/Pacific'
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('hour', NOW()))
-					) OR (
-						-- periodically cull to just the past week by running a full refresh on Fridays at 11pm
-						date_format(NOW() AT TIME ZONE 'US/Pacific', '%W %H:') = 'Friday 23:'
-						AND minute(NOW()) > 30
-						AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-							>= date_add('hour', -24, date_trunc('day', NOW()))
-					)
-				)
+				concat(year, '-', month, '-', day, ' ', hour)
+					BETWEEN (SELECT st FROM date_params)
+						AND (SELECT ed FROM date_params)
 		) att
 		left join conversion cnv on(cnv.application_id = att.application_id AND cnv.campaign_id = att.campaign_id)
 	WHERE
@@ -310,6 +236,7 @@ dat AS (
 		cer.vertical_id,
 		cer.partner_id,
 		cer.campaign_id,
+		cer.is_accepted,
 
 		cer.field,
 		--	cer.step,
@@ -349,9 +276,9 @@ dat AS (
 			date_diff('second', req.created_at, COALESCE(preq.updated_at, cer.end_time))	-- elapsed since request
 		) >= if(
 			-- for details, see https://vipepc.atlassian.net/browse/DOIS-2358?focusedCommentId=111451
-			dim_campaign.timeout > 30,
-			dim_campaign.timeout,			-- if > 30 sec, presume aggregator, assume worst-case wait
-			4								-- if <= 30 sec, presume direct lender with 4 sec historical average
+			dim_campaign.aggregator = true,
+			dim_campaign.timeout,			-- if aggregator, assume worst-case wait
+			4								-- otherwise (direct lender), assume 4 sec historical average
 		) as has_enough_time,
 
 		att.response_code					AS att_response_code,
@@ -362,7 +289,10 @@ dat AS (
 		att.expedited						AS att_expedited,
 		att.negotiated						AS att_negotiated,
 		att.processed						AS att_processed,
-		
+
+		att.is_soft_timeout					AS att_is_soft_timeout,
+		att.is_request_terminate			AS att_is_request_terminate,
+
 		tr_eng.tier_number					AS engagement_tier,
 
 		count(cer.uuid)						AS ct,
@@ -381,25 +311,26 @@ dat AS (
 	GROUP BY
 		01, 02, 03, 04, 05, 06, 07, 08, 09, 10,
 		11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-		21, 22, 23, 24, 25, 26, 27, 28, 29
+		21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+		31, 32
 )
 
 
 SELECT
 	dat.*,
-	dim_campaign.name   			AS campaign,
+	dim_campaign.name				AS campaign,
 	dim_campaign.threshold			AS cpg_threshold,
 	dim_campaign.tier_threshold		AS cpg_tier_threshold,
 	dim_integration.vertical_id		AS cpg_vertical_id,
 	dim_integration.aggregator		AS is_aggregator,
-	dim_ping_tree.name  			AS ping_tree,
-	dim_partner.name    			AS partner,
-	dim_affiliate.name  			AS affiliate,
-	dim_client.name     			AS client
+	dim_ping_tree.name				AS ping_tree,
+	dim_partner.name				AS partner,
+	dim_affiliate.name				AS affiliate,
+	dim_client.name					AS client
 FROM dat
-	LEFT JOIN dois_prod_curated_parquet.dim_campaign    ON dim_campaign.id = dat.campaign_id
-	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree   ON dim_ping_tree.id = dat.ping_tree_id
-	LEFT JOIN dois_prod_curated_parquet.dim_partner     ON dim_partner.id = dat.partner_id
-	LEFT JOIN dois_prod_curated_parquet.dim_affiliate   ON dim_affiliate.id = dat.affiliate_id
-	LEFT JOIN dois_prod_curated_parquet.dim_client      ON dim_client.id = dim_affiliate.client_id
-	LEFT JOIN dois_prod_curated_parquet.dim_integration ON dim_integration.id = dim_campaign.integration_id
+	LEFT JOIN dois_prod_curated_parquet.dim_campaign	ON dim_campaign.id = dat.campaign_id
+	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree	ON dim_ping_tree.id = dat.ping_tree_id
+	LEFT JOIN dois_prod_curated_parquet.dim_partner		ON dim_partner.id = dat.partner_id
+	LEFT JOIN dois_prod_curated_parquet.dim_affiliate	ON dim_affiliate.id = dat.affiliate_id
+	LEFT JOIN dois_prod_curated_parquet.dim_client		ON dim_client.id = dim_affiliate.client_id
+	LEFT JOIN dois_prod_curated_parquet.dim_integration	ON dim_integration.id = dim_campaign.integration_id
