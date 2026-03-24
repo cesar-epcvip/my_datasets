@@ -1,4 +1,4 @@
-/* marketplace - even - v0.1.1
+/* marketplace - even - v0.2.0
  *	Cesar
  *	2026-02-25
  *
@@ -618,121 +618,71 @@ mrg AS (
 			vertical_id = 23
 		GROUP BY 1
 	),
-	mrg1 AS (
+
+	-- ranked choice matching (from claude)
+	candidate_matches AS (
 		SELECT
-			*
+			mkt_id,
+			hyb_id,
+			1 AS match_priority
 		FROM
 			dat_mkt mkt
-			LEFT JOIN dat_hyb hyb1	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
-										AND hyb1.hyb_id > mkt_id
-										AND hyb1.hyb_x_clickid = mkt_uuid
-										AND hyb1.hyb_client_affiliate_campaign_id = mkt_redirect_param_acid
+			JOIN dat_hyb hyb	ON mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+								AND hyb.hyb_id > mkt_id
+								AND hyb.hyb_x_clickid = mkt_uuid
+								AND hyb.hyb_client_affiliate_campaign_id = mkt_redirect_param_acid
+		
+		UNION
+		SELECT
+			mkt_id,
+			hyb_id,
+			2 AS match_priority
+		FROM
+			dat_mkt mkt
+			JOIN dat_hyb hyb	ON mkt.mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
+								AND hyb.hyb_id > mkt.mkt_id
+								AND hyb.hyb_data_email = mkt.mkt_data_email
+								AND hyb.hyb_client_affiliate_campaign_id = mkt.mkt_redirect_param_acid
+								AND hyb.hyb_x_clickid IS NULL
+								AND mkt_trk_private = element_at(split(hyb.hyb_trk_private, ':'), -1)
+	),
+	ranked_from_mkt AS (
+		SELECT *,
+			ROW_NUMBER() OVER (
+				PARTITION BY mkt_id
+				ORDER BY match_priority, hyb_id   -- prefer priority 1; tie-break by hyb_id
+			) AS rn_mkt
+		FROM candidate_matches
+	),
+	ranked_from_hyb AS (
+		SELECT *,
+			ROW_NUMBER() OVER (
+				PARTITION BY hyb_id
+				ORDER BY match_priority, mkt_id   -- same logic from hyb side
+			) AS rn_hyb
+		FROM ranked_from_mkt
+		WHERE rn_mkt = 1   -- only keep each mkt's best hyb candidate before locking hyb side
+	),
+	best_matches AS (
+		SELECT mkt_id, hyb_id, match_priority
+		FROM ranked_from_hyb
+		WHERE rn_hyb = 1   -- lock: each hyb now has at most one mkt
 	)
 
 	SELECT
-		mrg1.mkt_id,
-		mrg1.mkt_uuid,
-		mrg1.mkt_app_status,
-		mrg1.mkt_request_id,
-		mrg1.mkt_app_dt,
-		mrg1.mkt_vertical_id,
-		mrg1.mkt_affiliate_id,
-		mrg1.mkt_tracking_code_id,
-		mrg1.mkt_trk_public,
-		mrg1.mkt_trk_private,
-		mrg1.mkt_ping_tree_id,
-		mrg1.mkt_ping_tree,
-		mrg1.mkt_client_affiliate_campaign_id,
-		mrg1.mkt_client_application_id,
-		mrg1.mkt_client_reference_id,
-		mrg1.mkt_tr_engagement_tier,
-		mrg1.mkt_tr_engagement,
-		mrg1.mkt_tr_campaign,
-		mrg1.mkt_keywords,
-		mrg1.mkt_cnv_status,
-		mrg1.mkt_cnv_vertical_id,
-		mrg1.mkt_partner_id,
-		mrg1.mkt_partner,
-		mrg1.mkt_campaign_id,
-		mrg1.mkt_campaign,
-		mrg1.mkt_revenue,
-		mrg1.mkt_payout,
-		mrg1.mkt_more_ct,
-		mrg1.mkt_redirect_param_acid,
-		mrg1.mkt_redirect_param_subid,
-		mrg1.mkt_redirect_status,
-		mrg1.mkt_payrule,
-		mrg1.mkt_data_email,
-		mrg1.mkt_data_dob,
-		mrg1.mkt_data_state,
-		mrg1.mkt_data_NMI,
-		mrg1.mkt_data_RLA,
-		mrg1.mkt_data_bank_account_type,
-		mrg1.mkt_data_credit_score,
-		mrg1.mkt_data_home_owner,
-		mrg1.mkt_data_income_type,
-		mrg1.mkt_data_loan_reason,
-		
-		COALESCE(mrg1.hyb_id,							hyb2.hyb_id)							AS hyb_id,
-		COALESCE(mrg1.hyb_uuid,							hyb2.hyb_uuid)							AS hyb_uuid,
-		COALESCE(mrg1.hyb_router_log_id,				hyb2.hyb_router_log_id)					AS hyb_router_log_id,
-		COALESCE(mrg1.hyb_app_status,					hyb2.hyb_app_status)					AS hyb_app_status,
-		COALESCE(mrg1.hyb_request_id,					hyb2.hyb_request_id)					AS hyb_request_id,
-		COALESCE(mrg1.hyb_app_dt,						hyb2.hyb_app_dt)						AS hyb_app_dt,
-		COALESCE(mrg1.hyb_vertical_id,					hyb2.hyb_vertical_id)					AS hyb_vertical_id,
-		COALESCE(mrg1.hyb_affiliate_id,					hyb2.hyb_affiliate_id)					AS hyb_affiliate_id,
-		COALESCE(mrg1.hyb_tracking_code_id,				hyb2.hyb_tracking_code_id)				AS hyb_tracking_code_id,
-		COALESCE(mrg1.hyb_trk_public,					hyb2.hyb_trk_public)					AS hyb_trk_public,
-		COALESCE(mrg1.hyb_trk_private,					hyb2.hyb_trk_private)					AS hyb_trk_private,
-		COALESCE(mrg1.hyb_ping_tree_id,					hyb2.hyb_ping_tree_id)					AS hyb_ping_tree_id,
-		COALESCE(mrg1.hyb_ping_tree,					hyb2.hyb_ping_tree)						AS hyb_ping_tree,
-		COALESCE(mrg1.hyb_client_affiliate_campaign_id,	hyb2.hyb_client_affiliate_campaign_id)	AS hyb_client_affiliate_campaign_id,
-		COALESCE(mrg1.hyb_client_application_id,		hyb2.hyb_client_application_id)			AS hyb_client_application_id,
-		COALESCE(mrg1.hyb_client_reference_id,			hyb2.hyb_client_reference_id)			AS hyb_client_reference_id,
-		COALESCE(mrg1.hyb_tr_engagement_tier,			hyb2.hyb_tr_engagement_tier)			AS hyb_tr_engagement_tier,
-		COALESCE(mrg1.hyb_tr_engagement,				hyb2.hyb_tr_engagement)					AS hyb_tr_engagement,
-		COALESCE(mrg1.hyb_tr_campaign,					hyb2.hyb_tr_campaign)					AS hyb_tr_campaign,
-		COALESCE(mrg1.hyb_min_price,					hyb2.hyb_min_price)						AS hyb_min_price,
-		COALESCE(mrg1.hyb_cnv_id,						hyb2.hyb_cnv_id)						AS hyb_cnv_id,
-		COALESCE(mrg1.hyb_cnv_dt,						hyb2.hyb_cnv_dt)						AS hyb_cnv_dt,
-		COALESCE(mrg1.hyb_funded_at,					hyb2.hyb_funded_at)						AS hyb_funded_at,
-		COALESCE(mrg1.hyb_cnv_vertical_id,				hyb2.hyb_cnv_vertical_id)				AS hyb_cnv_vertical_id,
-		COALESCE(mrg1.hyb_partner_id,					hyb2.hyb_partner_id)					AS hyb_partner_id,
-		COALESCE(mrg1.hyb_partner,						hyb2.hyb_partner)						AS hyb_partner,
-		COALESCE(mrg1.hyb_campaign_id,					hyb2.hyb_campaign_id)					AS hyb_campaign_id,
-		COALESCE(mrg1.hyb_campaign,						hyb2.hyb_campaign)						AS hyb_campaign,
-		COALESCE(mrg1.hyb_revenue,						hyb2.hyb_revenue)						AS hyb_revenue,
-		COALESCE(mrg1.hyb_boosted,						hyb2.hyb_boosted)						AS hyb_boosted,
-		COALESCE(mrg1.hyb_payout,						hyb2.hyb_payout)						AS hyb_payout,
-		COALESCE(mrg1.hyb_more_ct,						hyb2.hyb_more_ct)						AS hyb_more_ct,
-		COALESCE(mrg1.hyb_more_rev,						hyb2.hyb_more_rev)						AS hyb_more_rev,
-		COALESCE(mrg1.hyb_more_payout,					hyb2.hyb_more_payout)					AS hyb_more_payout,
-		COALESCE(mrg1.hyb_redirect_status,				hyb2.hyb_redirect_status)				AS hyb_redirect_status,
-		COALESCE(mrg1.hyb_payrule,						hyb2.hyb_payrule)						AS hyb_payrule,
-		COALESCE(mrg1.hyb_data_email,					hyb2.hyb_data_email)					AS hyb_data_email,
-		COALESCE(mrg1.hyb_data_dob,						hyb2.hyb_data_dob)						AS hyb_data_dob,
-		COALESCE(mrg1.hyb_data_state,					hyb2.hyb_data_state)					AS hyb_data_state,
-		COALESCE(mrg1.hyb_data_NMI,						hyb2.hyb_data_NMI)						AS hyb_data_NMI,
-		COALESCE(mrg1.hyb_data_RLA,						hyb2.hyb_data_RLA)						AS hyb_data_RLA,
-		COALESCE(mrg1.hyb_data_bank_account_type,		hyb2.hyb_data_bank_account_type)		AS hyb_data_bank_account_type,
-		COALESCE(mrg1.hyb_data_credit_score,			hyb2.hyb_data_credit_score)				AS hyb_data_credit_score,
-		COALESCE(mrg1.hyb_data_home_owner,				hyb2.hyb_data_home_owner)				AS hyb_data_home_owner,
-		COALESCE(mrg1.hyb_data_income_type,				hyb2.hyb_data_income_type)				AS hyb_data_income_type,
-		COALESCE(mrg1.hyb_data_loan_reason,				hyb2.hyb_data_loan_reason)				AS hyb_data_loan_reason,
-		COALESCE(mrg1.hyb_x_clickid,					hyb2.hyb_x_clickid)						AS hyb_x_clickid,
-
+		m.*,
 		ARRAY_JOIN(honly_uuids, ', ') AS honly_uuids,
 		honly_revenue
-	FROM
-		mrg1
-		LEFT JOIN dat_hyb hyb2	ON mrg1.hyb_id IS NULL -- only join cases where we didn't already find a match via x_clickid
-									AND mrg1.mkt_cnv_status IN (4, 5) -- approved|completed: here means DOIS placed a bid
-									AND hyb2.hyb_id > mrg1.mkt_id
-									AND hyb2.hyb_x_clickid IS NULL
-									AND hyb2.hyb_data_email = mrg1.mkt_data_email
-									AND hyb2.hyb_client_affiliate_campaign_id = mrg1.mkt_redirect_param_acid
-									AND mkt_trk_private = element_at(split(hyb2.hyb_trk_private, ':'), -1)
-		LEFT JOIN dat_honly ON honly_origin_log_id = mrg1.hyb_router_log_id
+	FROM (
+		SELECT
+			dat_mkt.*,
+			dat_hyb.*
+		FROM
+			best_matches mtch
+			FULL OUTER JOIN dat_mkt ON dat_mkt.mkt_id = mtch.mkt_id
+			FULL OUTER JOIN dat_hyb ON dat_hyb.hyb_id = mtch.hyb_id
+	) m
+		LEFT JOIN dat_honly ON honly_origin_log_id = m.hyb_router_log_id
 )
 
 SELECT

@@ -1,7 +1,8 @@
-/* bidloss v2.1.3 - 2025-01-09
+/* bidloss v2.1.4
+*	Cesar Sanchez
+*	2025-08-21
 */
 WITH
-/* here we pull the dois version and client_ref_id (this is probably best done in a curated table) */
 app AS (
 	SELECT *
 	FROM (
@@ -14,15 +15,15 @@ app AS (
 		FROM
 			dois_prod_processed_parquet.application_normalized app
 		WHERE
-			( /* date partition filter */
+			(
 				(
-					date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
+					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('hour', -96, NOW())
 							AND NOW()
 				) OR (
-					NOW() <= TIMESTAMP '2025-01-09 17:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-10-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					NOW() <= TIMESTAMP '2025-08-21 13:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 							AND NOW()
 				)
 			)
@@ -48,15 +49,15 @@ res AS (
 			dois_prod_processed_parquet.response res
 			JOIN app ON app.request_id = res.request_id
 		WHERE
-			( /* date partition filter */
+			(
 				(
-					date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
+					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						BETWEEN date_add('hour', -96, NOW())
 							AND NOW()
 				) OR (
-					NOW() <= TIMESTAMP '2025-01-09 17:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', lpad(month,2,'0'), '-', lpad(day,2,'0'), ' ', lpad(hour,2,'0')), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-10-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
+					NOW() <= TIMESTAMP '2025-08-21 13:00:00 US/Pacific'
+					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+						BETWEEN TIMESTAMP '2025-06-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
 							AND NOW()
 				)
 			)
@@ -113,18 +114,18 @@ SELECT
 	/* boost index tags the first sale regardless whether there was a second sale */
 	ROW_NUMBER() OVER(
 		PARTITION BY bl.application_id, bl.negotiation_campaign_id, bl.last_bid
-		ORDER BY bl.boosted DESC, bl.created_at DESC
+		ORDER BY bl.conversion_id ASC
 		) AS boost_index,
 	
 	/* for price adjustment impact */
 	lead(bl.negotiation_price, 1, 0.0) OVER(
 		PARTITION BY bl.application_id, bl.boosted
 		ORDER BY bl.total_negotiation_price DESC, bl.negotiation_campaign_id ASC
-	    ) AS next_highest_negotiation_price,
+		) AS next_highest_negotiation_price,
 	lead(bl.negotiation_price_adjustment, 1, 0.0) OVER(
 		PARTITION BY bl.application_id, bl.boosted
 		ORDER BY bl.total_negotiation_price DESC, bl.negotiation_campaign_id ASC
-	    ) AS next_highest_negotiation_price_adjustment,
+		) AS next_highest_negotiation_price_adjustment,
 
 	bl.*,
 	
@@ -149,8 +150,8 @@ WHERE
 			date between current_date + interval '-3' day
 				and current_date + interval '-1' day
 		) OR (
-			NOW() <= TIMESTAMP '2025-01-09 17:00:00 US/Pacific'
-			AND date between date '2024-01-01'
+			NOW() <= TIMESTAMP '2025-08-21 13:00:00 US/Pacific'
+			AND date between date '2025-01-01'
 				and current_date + interval '-1' day
 		)
 	)

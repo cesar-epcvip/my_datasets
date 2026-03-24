@@ -1,16 +1,16 @@
-/* HOH conversions - v0.0.7
+/* HOH conversions - v0.0.8
  *	2026-02-05
  *  Cesar
  */
 WITH
 date_params AS (
 	SELECT
-		IF (NOW() > TIMESTAMP '2026-02-12 14:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-13 13:00:00 US/Pacific',
 			date_add('day',    -7, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS dt_start,
 
-		IF (NOW() > TIMESTAMP '2026-02-12 14:00:00 US/Pacific',
+		IF (NOW() > TIMESTAMP '2026-02-13 13:00:00 US/Pacific',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('hour',   -1, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS dt_end
@@ -19,7 +19,7 @@ date_params AS (
 test_trees AS (
 	SELECT *
 	FROM (VALUES
-		-- HOHA,	Control
+	--	HOHA,		Control
 	--	(4704),		(4655),		-- Internal - Regular - Hybrid Loans - WEB - Teapot Media - NR - C1
 	--	(4705),		(4661),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - Teapot Media - NR - C1 - fla4ml5
 	--	(4725),		(4708),		-- Affiliate - Regular - Hybrid Loans - WEB - FastLoanAdvance - SE - C1
@@ -34,7 +34,7 @@ test_trees AS (
 		(5010),		(5011),		-- Valentin SMS PT on PT
 		(4833),		(5030),		-- FLD Dynamic Decline
 		(4832),		(5038),		-- Grace Dynamic Decline
-		(5043),     (5042)      -- Internal Test
+		(5043),		(5042)		-- Internal Test
 	) as t(id)
 ),
 /* construct a payrule timeline */
@@ -139,7 +139,7 @@ tr_log AS (
 		TRY(CAST(json_extract_scalar(passthru_data, '$.xi_appid') AS uuid)) AS t1_app_id
 	FROM
 		traffic_router_prod_processed_iceberg.router_log
-		JOIN (SELECT router_log_id x FROM app) sieve ON sieve.x = router_log_id
+		JOIN (SELECT DISTINCT router_log_id x FROM app) sieve ON sieve.x = router_log_id
 	WHERE
 		creation_ts
 			BETWEEN (SELECT dt_start FROM date_params)
@@ -162,7 +162,7 @@ att AS (
 			ROW_NUMBER() OVER (partition BY attempt.id ORDER BY attempt.updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.attempt
-			JOIN app ON app.id = attempt.application_id
+			JOIN (SELECT DISTINCT app.id x FROM app) sieve ON sieve.x = application_id
 		WHERE
 			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 				BETWEEN (SELECT dt_start FROM date_params)
@@ -199,6 +199,7 @@ cnv AS (
 			ROW_NUMBER() OVER (partition BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.conversion
+			JOIN (SELECT DISTINCT app.id x FROM app) sieve ON sieve.x = application_id
 		WHERE
 			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 				BETWEEN (SELECT dt_start FROM date_params)

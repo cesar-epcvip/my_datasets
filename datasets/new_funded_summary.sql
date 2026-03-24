@@ -25,6 +25,7 @@ aff_meta AS (
 				JOIN traffic_router_prod_curated_iceberg.affiliates afd on amd.id = afd.manager_id
 		) m ON m.aff_private_id = a.private
 ),
+WITH
 prule_timeline AS (
 	WITH
 	prule AS (
@@ -55,21 +56,69 @@ prule_timeline AS (
 			WINDOW chron AS (PARTITION BY id ORDER BY updated_at ASC)
 		) q
 		WHERE changed != FALSE
+	),
+	mrg AS (
+		SELECT
+			p1.id,
+			p1.campaign_id,
+			p1.type_name,
+			p1.rate,
+			p1.rate_type,
+			p1.has_fund_settings,
+			p1.fund_rate,
+			p1.fund_rate_type,
+			if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
+			p2.updated_at AS dt_end
+		FROM
+			prule p1
+			LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
+	),
+	kate_table AS (
+		SELECT
+			partner_id, integration_vertical_id, payout_type,
+			
+			manager,
+			client_relations_buyer_type,
+			partner_type,
+			
+			if(payout_type = 'cpl',
+				if((cpl_lqf_rate_2_qualified + cpf_lqf_rate_2_qualified) > 0, 'disposition upload', NULL),
+				cpf_data_ingestion_method
+			) AS data_ingestion_method,
+			
+			cf_rate_qualified                                                               AS can_monetized_rate,
+			if(payout_type = 'cpl', cpl_lqf_rate_2_qualified, cpf_lqf_rate_2_qualified)     AS can_funded_rate,
+			if(payout_type = 'cpl', cpl_lqf_rate_1_qualified, cpf_lqf_rate_1_qualified)     AS can_strict_funded_rate,
+			
+			importance_for_lead_quality
+		FROM
+			innovation_test.partner_payout_integration_fund_rate_labels
 	)
+
 	SELECT
-		p1.id,
-		p1.campaign_id,
-		p1.type_name,
-		p1.rate,
-		p1.rate_type,
-		p1.has_fund_settings,
-		p1.fund_rate,
-		p1.fund_rate_type,
-		if(p1.row_number = 1, p1.created_at, p1.updated_at) AS dt_start,
-		p2.updated_at AS dt_end
-	FROM
-		prule p1
-		LEFT JOIN prule p2 ON (p1.id = p2.id AND p1.row_number = p2.row_number - 1)
+		dim_campaign.partner_id,
+		dim_integration.vertical_id AS cpg_vertical,
+		
+		mrg.*,
+
+		
+		k.manager,
+		k.client_relations_buyer_type,
+		k.partner_type,
+		k.data_ingestion_method,
+		k.can_monetized_rate,
+		k.can_funded_rate,
+		k.can_strict_funded_rate,
+		k.importance_for_lead_quality,
+
+		dim_campaign.name
+	FROM mrg
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign ON dim_campaign.id = mrg.campaign_id
+		LEFT JOIN dois_prod_curated_parquet.dim_integration ON dim_integration.id = dim_campaign.integration_id
+		LEFT JOIN kate_table k ON k.partner_id = dim_campaign.partner_id
+								AND k.integration_vertical_id = dim_integration.vertical_id
+								AND k.payout_type = mrg.type_name
+	ORDER BY partner_id, campaign_id, dt_start, type_name
 ),
 tcb AS (
 	SELECT

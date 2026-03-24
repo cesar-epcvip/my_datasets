@@ -1,3 +1,7 @@
+/* SM_lookups_dataset - v0.1.0 - 2024-11-13
+* Cesar
+*/
+
 WITH
 applications AS (
 	SELECT *
