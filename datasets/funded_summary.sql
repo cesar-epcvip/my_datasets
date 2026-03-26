@@ -1,6 +1,6 @@
-/* funded_summary - v0.12.0 - 2025-10-30
-* Cesar
-*/
+/* funded_summary - v0.13.0 - 2026-02-11
+ * Cesar
+ */
 
 WITH
 aff_meta AS (
@@ -74,13 +74,14 @@ tcb AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 	) q
@@ -110,6 +111,8 @@ cnv AS (
 			CAST(cv.price_adjustment AS DECIMAL(10,2))			AS price_adjustment,
 			CAST(cv.payout AS DECIMAL(10,2))					AS payout,
 			cv.response_time,
+			json_extract_scalar(cv.flags, '$.request_terminate') AS flags_request_terminate,
+			json_extract_scalar(cv.flags, '$.internal')			AS flags_internal,
 			json_extract_scalar(cv.tags, '$.data.portfolio_id')	AS portfolio,
 			json_extract_scalar(cv.tags, '$.data.store_id')		AS store,
 			cv.status_name,
@@ -124,43 +127,20 @@ cnv AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 	) q
 		LEFT JOIN tcb ON tcb.application_id = q.application_id AND tcb.campaign_id = q.campaign_id
 	WHERE row_number = 1
 ),
-/*
-tr_log AS (
-	SELECT
-		-- engagement_id,
-		-- aquisition_id,
-		router_log_id,
-		tier_number
-		-- affiliate_id,
-	FROM
-		traffic_router_prod_processed_iceberg.router_log
-	WHERE
-		(
-			(
-				NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
-				AND creation_ts
-					>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			) OR (
-				NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
-				AND creation_ts
-					>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			)
-		)
-),
-*/
 disp AS (
 	SELECT *
 	FROM (
@@ -184,11 +164,11 @@ disp AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
@@ -246,6 +226,8 @@ app AS (
 			data_client_external_id,
 			data_bank_account_type,
 			data_credit_score,
+			data_credit_card_debt_amount,
+			try(lower(to_hex(sha256(to_utf8(data_user_agent))))) AS user_agent_hash,
 
 			/* soft pull data */
 			data_has_unsecured_revolving,
@@ -287,13 +269,14 @@ app AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND id IN (SELECT application_id FROM cnv)
@@ -314,13 +297,14 @@ res AS (
 		WHERE
 			(
 				(
-					NOW() > TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				) OR (
-					NOW() <= TIMESTAMP '2025-10-30 12:00:00 US/Pacific'
+					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
 					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 				)
 			)
 			AND request_id IN (SELECT request_id FROM app)
@@ -373,6 +357,7 @@ SELECT
 	app.ptlp_successful_lookup_service_id,
 	app.ptlp_model_version,
 	app.ptlp_status_name,
+
 	app.data_first_name,
 	app.data_last_name,
 	app.data_dob,
@@ -386,6 +371,13 @@ SELECT
 	app.data_client_advertising_platform_click_id,
 	app.data_client_external_id,
 	app.data_bank_account_type,		/* 1: checking, 2: savings */
+	app.data_credit_score,
+	app.data_credit_card_debt_amount,
+	  ua.mobile_flag				AS ua_mobile_flag,
+	  ua.is_bot						AS ua_is_bot,
+	  ua.os_name					AS ua_os_name,
+	  ua.browser_name				AS ua_browser_name,
+
 	app.data_has_unsecured_revolving,
 	app.data_unsecured_revolving_open_count,
 	app.data_unsecured_revolving_balance,
@@ -411,6 +403,8 @@ SELECT
 	cnv.application_id				AS cnv_application_id,
 	cnv.portfolio					AS cnv_portfolio,
 	cnv.store						AS cnv_store,
+	cnv.flags_request_terminate		AS cnv_flags_request_terminate,
+	cnv.flags_internal				AS cnv_flags_internal,
 	cnv.campaign_id					AS cnv_campaign_id,
 	  dim_partner.id				AS cnv_partner_id,
 	  dim_partner.name				AS cnv_partner,
@@ -477,7 +471,8 @@ FROM
 	LEFT JOIN dois_prod_curated_parquet.dim_integration				ON (dim_integration.id = dim_campaign.integration_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_partner					ON (dim_partner.id = dim_campaign.partner_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_site					ON (dim_site.id = app.site_id)
+	LEFT JOIN traffic_router_prod_curated_iceberg.user_agent ua		ON (ua.hash_user_agent = app.user_agent_hash)
 
-	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule
-	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
-	LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON tr_camp.campaign_id = tr_eng.campaign_id
+	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON (tr_epr.engagement_payout_rule_id = app.engagement_payout_rule)
+	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON (tr_eng.engagement_id = tr_epr.engagement_id)
+	LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON (tr_camp.campaign_id = tr_eng.campaign_id)
