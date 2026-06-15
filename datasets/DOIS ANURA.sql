@@ -1,8 +1,24 @@
-/* DOIS ANURA v1.1.2 - 2025-08-14
+/* DOIS ANURA v1.1.3 - 2026-06-12
  *	Cesar Sanchez
  *	see ENG-25011
+ *	see ENG-31603
  */
 WITH
+options AS (
+	SELECT NOW() < TIMESTAMP '2026-06-12 17:30:00 US/Pacific' AS backfill
+),
+date_params AS (
+	SELECT
+		IF ((SELECT backfill FROM options),
+			date_add('day',   -28, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',    -7, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS st,
+
+		IF ((SELECT backfill FROM options),
+			date_add('day',    -6, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS ed
+),
 prule AS (
 	SELECT *
 	FROM (
@@ -75,20 +91,11 @@ app AS (
 		FROM
 			dois_prod_processed_parquet.application_normalized app
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, month, day, hour)
+				BETWEEN (SELECT date_format(st, '%Y%m%d%H') FROM date_params)
+					AND (SELECT date_format(ed, '%Y%m%d%H') FROM date_params)
 			AND test = FALSE
-			AND app.ping_tree_id IN (SELECT pt.id FROM dois_prod_curated_parquet.dim_ping_tree pt WHERE pt.vertical_id NOT IN (23))
+			AND app.ping_tree_id IN (SELECT pt.id FROM dois_prod_curated_parquet.dim_ping_tree pt WHERE pt.vertical_id NOT IN (20))
 	) q
 	WHERE q.row_number = 1
 ),
@@ -106,7 +113,7 @@ cnv AS (
 		price_adjustment,
 		payout,
 		boosted,
-		ROW_NUMBER() OVER(PARTITION BY application_id ORDER BY id ASC) AS boost_idx
+		ROW_NUMBER() OVER(PARTITION BY application_id ORDER BY boosted DESC, created_at ASC)	AS boost_idx
 	FROM (
 		SELECT
 			created_at,
@@ -125,20 +132,12 @@ cnv AS (
 		FROM
 			dois_prod_processed_parquet.conversion
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day',  -6, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, month, day, hour)
+				BETWEEN (SELECT date_format(st, '%Y%m%d%H') FROM date_params)
+					AND (SELECT date_format(ed, '%Y%m%d%H') FROM date_params)
 			AND test = FALSE
 			AND status IN (4, 5)
+			AND vertical_id NOT IN (20)
 	) cnv_
 	WHERE
 		row_number = 1
@@ -155,17 +154,8 @@ cnv_disp AS (
 		FROM
 			dois_prod_processed_parquet.conversion_disposition
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2025-12-18 14:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, month, day, hour)
+				>= (SELECT date_format(st, '%Y%m%d%H') FROM date_params)
 	) q
 	WHERE row_number = 1
 ),
@@ -261,8 +251,6 @@ dat AS (
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule AS tr_epr	ON tr_epr.engagement_payout_rule_id = app.engagement_payout_rule 
 		LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng				ON tr_eng.engagement_id = tr_epr.engagement_id
 		LEFT JOIN traffic_router_prod_processed_iceberg.campaign AS tr_camp					ON CAST(tr_camp.campaign_id AS varchar) = app.data_client_reference_id_3
-		-- LEFT JOIN tr_log																	ON tr_log.router_log_id = app.router_log_id
-		-- LEFT JOIN traffic_router_prod_processed_iceberg.engagement AS tr_eng				ON tr_eng.engagement_id = tr_log.engagement_id
 )
 SELECT
 	/* application data from the initial app */

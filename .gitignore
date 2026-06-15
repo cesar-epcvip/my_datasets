@@ -3,3 +3,5 @@ my datasets.code-workspace
 */cache/*
 *.csv
 *.xlsx
+*.png
+knowledge/*
