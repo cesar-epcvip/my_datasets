@@ -1,27 +1,31 @@
-/* marketplace - Credible - v0.1
+/* marketplace - Credible - v0.1.2
  *	Cesar
- *	2026-03-24
+ *	2026-06-15
  *
- *	See ENG-31094
- *	Credible Marketplace bid win/loss report
- *	Credible posts back to DOIS via the Marketplace Auction Win Feedback API (DOIS-2560)
+ *	ENG-31094	- Credible Marketplace bid win/loss report
+ *				- Credible posts back to DOIS via the Marketplace Auction Win Feedback API (DOIS-2560)
+ *	ENG-34031	- adding bid attempt ct
  */
 
 WITH
+/* query window: -15 days incremental, -75 days backfill */
+options AS (
+	SELECT
+		(NOW() < TIMESTAMP '2026-06-16 13:30:00 US/Pacific') AS backfill
+),
 date_params AS (
 	SELECT
-		-- TIMESTAMP '2026-02-11 00:00:00 US/Pacific' AT TIME ZONE 'UTC' AS st,
-		IF (NOW() > TIMESTAMP '2026-02-26 14:00:00 US/Pacific',
-			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('day',   -40, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		IF ((SELECT backfill FROM options),
+			date_add('day',   -75, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
-		-- TIMESTAMP '2026-02-17 23:59:59 US/Pacific' AT TIME ZONE 'UTC' AS ed
-		IF (NOW() > TIMESTAMP '2026-02-26 14:00:00 US/Pacific',
+		IF ((SELECT backfill FROM options),
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('day',   -12, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed
 ),
+/* Credible affiliates; step='lead' = lead submitters, step='result' = marketplace result receivers */
 relevant_affs AS (
 	SELECT
 		id,
@@ -42,28 +46,57 @@ relevant_affs AS (
 		REGEXP_LIKE(name, '(?i)credible')
 ),
 
-cnv AS (
+/* attempts for marketplace leads */
+bidatt AS (
 	SELECT
-		application_id,
-		uuid,
-		TRY(CAST(external_id AS uuid)) AS external_id,
-		client_application_id,
-		partner_id,
-		campaign_id,
-		price,
-		price_adjustment,
-		payout,
-		concat(year, '-', month, '-', day, ' ', hour) AS part,
-		ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS rn
+		a.application_id,
+		a.campaign_id,
+		a.processed,
+		a.approved
 	FROM
-		dois_prod_processed_parquet.conversion
+		dois_prod_curated_parquet.fact_attempt a
+		JOIN relevant_affs ON relevant_affs.id = a.affiliate_id AND relevant_affs.step = 'lead'
 	WHERE
-		date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-			BETWEEN (SELECT st FROM date_params)
-				AND (SELECT ed FROM date_params)
-		-- AND partner_id IN (123)
-		AND affiliate_id IN (SELECT id FROM relevant_affs)
+		a.timezone = 'US_Pacific'
+		AND concat(to_iso8601(a.date), ' ', a.hour)
+			BETWEEN (SELECT date_format(st AT TIME ZONE 'US/Pacific', '%Y-%m-%d %H') FROM date_params)
+				AND (SELECT date_format(ed AT TIME ZONE 'US/Pacific', '%Y-%m-%d %H') FROM date_params)
+		AND a.partner_id = 260 -- internal marketplace
 ),
+/* conversions for Credible affiliates; used twice — as bid (lead cnv) and result cnv */
+cnv AS (
+	SELECT *
+	FROM (
+		SELECT
+			id,
+			application_id,
+			created_at,
+			funded_at,
+			uuid,
+			TRY(CAST(external_id AS uuid)) AS external_id,
+			client_application_id,
+			partner_id,
+			campaign_id,
+			price,
+			price_adjustment,
+			payout,
+			boosted,
+			json_extract_scalar(flags, '$.request_terminate')	AS cnv_request_terminate,
+			json_extract_scalar(flags, '$.internal')			AS cnv_internal,
+			concat(year, '-', month, '-', day, ' ', hour) AS part,
+			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS rn
+		FROM
+			dois_prod_processed_parquet.conversion
+		WHERE
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT st FROM date_params)
+					AND (SELECT ed FROM date_params)
+			AND affiliate_id IN (SELECT id FROM relevant_affs)
+	) q
+	WHERE
+		rn = 1
+),
+/* applications for Credible affiliates; used twice — aliased as 'lead' and 'result' in final SELECT */
 app AS (
 	SELECT
 		relevant_affs.step,
@@ -78,6 +111,17 @@ app AS (
 			affiliate_id,
 			tracking_code_id,
 			ping_tree_id,
+
+			data_state,
+			TRY(date(data_dob))											AS data_dob,
+			TRY(CAST(data_net_monthly_income AS DECIMAL(10,2)))			AS data_NMI,
+			TRY(CAST(data_requested_loan_amount AS DECIMAL(10,2)))		AS data_RLA,
+			TRY(from_base(data_bank_account_type, 10))					AS data_bank_account_type,
+			TRY(from_base(data_credit_score, 10))						AS data_credit_score,
+			TRY(data_home_owner = 'true')								AS data_home_owner,
+			TRY(from_base(data_income_type, 10))						AS data_income_type,
+			TRY(from_base(data_loan_reason, 10))						AS data_loan_reason,
+
 			concat(year, '-', month, '-', day, ' ', hour) AS part,
 			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) AS rn
 		FROM
@@ -92,15 +136,16 @@ app AS (
 		LEFT JOIN relevant_affs ON relevant_affs.id = q.affiliate_id
 	WHERE rn = 1
 ),
+/* Credible bid win/loss postbacks via Marketplace Auction Win Feedback API (external_event); matched to lead by trk_private subid */
 bidres AS (
 	SELECT
 		uuid,
 		type,
 		identifier,
 		created_at,
-		json_extract_scalar(data, '$.subid')		AS data_subid,
-		json_extract_scalar(data, '$.bid_accepted')	AS data_bid_accepted,
-		json_extract_scalar(data, '$.bid_value')	AS data_bid_value,
+		json_extract_scalar(data, '$.subid')							AS data_subid,
+		json_extract_scalar(data, '$.bid_accepted') = '1'				AS data_bid_accepted,
+		CAST(json_extract_scalar(data, '$.bid_value') AS DECIMAL(10,2))	AS data_bid_value,
 		concat(year, '-', month, '-', day, ' ', hour) AS part
 	FROM
 		dois_prod_processed_parquet.external_event
@@ -108,8 +153,8 @@ bidres AS (
 		date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
 			BETWEEN (SELECT st FROM date_params)
 				AND (SELECT ed FROM date_params)
-)
-
+),
+dat AS (
 	SELECT
 		lead.id								AS lead_id,
 		lead.uuid							AS lead_uuid,
@@ -118,11 +163,29 @@ bidres AS (
 		dim_affiliate.name					AS lead_affiliate,
 		dim_affiliate.public				AS lead_aff_public,
 		dim_affiliate.private				AS lead_aff_private,
+		lead.trk_public						AS lead_trk_public,
+		lead.trk_private					AS lead_trk_private,
 		lead.ping_tree_id					AS lead_ping_tree_id,
-		dim_ping_tree.name					AS lead_ping_tree,
-		dim_ping_tree.vertical_id			AS lead_vertical_id,
+		lead_pt.name						AS lead_ping_tree,
+		lead_pt.vertical_id					AS lead_vertical_id,
+
+		lead.data_state						AS lead_state,
+		lead.data_dob						AS lead_dob,
+		lead.data_NMI						AS lead_NMI,
+		lead.data_RLA						AS lead_RLA,
+		lead.data_bank_account_type			AS lead_bank_account_type,
+		lead.data_credit_score				AS lead_credit_score,
+		lead.data_home_owner				AS lead_home_owner,
+		lead.data_income_type				AS lead_income_type,
+		lead.data_loan_reason				AS lead_loan_reason,
+
+		date_diff('year', lead.data_dob, lead.created_at) AS lead_age,
+		ROW_NUMBER() OVER(PARTITION BY lead.id ORDER BY cnv.id ASC) AS ith_lead,	-- used to deduplicate bid data
 
 		-- bid
+		bidatt.processed					AS bid_attempted,
+		bidatt.approved						AS bid_success,
+
 		bid.external_id						AS bid_external_id,
 		bid.client_application_id			AS bid_client_application_id,
 		-- bid.partner_id					AS bid_partner_id,
@@ -135,19 +198,31 @@ bidres AS (
 		bidres.identifier					AS bid_identifier,
 		bidres.created_at					AS bid_dt,
 		bidres.data_subid					AS bid_subid,
-		bidres.data_bid_accepted = '1'		AS bid_accepted,
+		bidres.data_bid_accepted			AS bid_accepted,
 		bidres.data_bid_value				AS bid_value,
+
+		1 = ROW_NUMBER() OVER(PARTITION BY bidres.identifier ORDER BY cnv.id ASC) AS count_cost,
+
 
 		-- result
 		result.id							AS result_id,
 		result.uuid							AS result_uuid,
 		result.created_at					AS result_dt,
+		result.trk_public					AS result_trk_public,
+		result.trk_private					AS result_trk_private,
+		result.ping_tree_id					AS result_ping_tree_id,
+		res_pt.name							AS result_ping_tree,
+		res_pt.vertical_id					AS result_vertical_id,
+
+		IF (result.id IS NULL, NULL, ROW_NUMBER() OVER(PARTITION BY result.id ORDER BY cnv.id ASC)) AS ith_result,	-- used to deduplicate result leads
 
 		cnv.uuid							AS cnv_uuid,
 		cnv.external_id						AS cnv_external_id,
 		cnv.client_application_id			AS cnv_client_application_id,
 		cnv.partner_id						AS cnv_partner_id,
 		dim_partner.name					AS cnv_partner,
+		cnv.created_at						AS cnv_dt,
+		cnv.funded_at						AS fnd_dt,
 
 		cnv.campaign_id						AS cnv_campaign_id,
 		cnv_cpg.name						AS cnv_campaign,
@@ -155,8 +230,11 @@ bidres AS (
 		cnv_cpg.tier_threshold				AS cnv_tier_threshold,
 		cnv.price + cnv.price_adjustment	AS cnv_rev,
 		cnv.payout							AS cnv_payout,
+		cnv.boosted							AS cnv_boosted,
+		cnv.cnv_request_terminate			AS cnv_request_terminate,
+		cnv.cnv_internal					AS cnv_internal,
 
-
+		-- partition details for debug
 		lead.part							AS lead_part,
 		bid.part							AS bid_part,
 		bidres.part							AS bidres_part,
@@ -164,16 +242,115 @@ bidres AS (
 		cnv.part							AS cnv_part
 	FROM
 		app lead
-		LEFT JOIN cnv bid		ON bid.application_id = lead.id
-		LEFT JOIN bidres		ON bidres.data_subid = lead.trk_private
+		LEFT JOIN bidatt		ON (bidatt.application_id = lead.id)
+		LEFT JOIN cnv bid		ON (bid.application_id = lead.id
+								AND bid.campaign_id = bidatt.campaign_id)
+		LEFT JOIN bidres		ON (
+									(
+										bidres.created_at >  TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+										AND bidres.identifier = lead.uuid
+										OR
+										bidres.created_at <= TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+										AND bidres.data_subid = lead.trk_private
+									)
+									AND bidatt.approved = 1
+								)
 
-		LEFT JOIN app result	ON result.step = 'result' AND element_at(split(result.trk_private, ':'), -1) = lead.trk_private
-		LEFT JOIN cnv			ON bid.application_id = result.id
+		LEFT JOIN app result	ON (result.step = 'result'
+								AND element_at(split(result.trk_private, ':'), -1) = lead.trk_private
+								AND bid.campaign_id IS NOT NULL)
+		LEFT JOIN cnv			ON (cnv.application_id = result.id)
 
-		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree			ON dim_ping_tree.id = lead.ping_tree_id
-		LEFT JOIN dois_prod_curated_parquet.dim_affiliate			ON dim_affiliate.id = lead.affiliate_id
-		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON dim_partner.id = cnv.partner_id
-		LEFT JOIN dois_prod_curated_parquet.dim_campaign bid_cpg	ON bid_cpg.id = bid.campaign_id
-		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON cnv_cpg.id = cnv.campaign_id
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree lead_pt	ON (lead_pt.id = lead.ping_tree_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree res_pt	ON (res_pt.id = result.ping_tree_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_affiliate			ON (dim_affiliate.id = lead.affiliate_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON (dim_partner.id = cnv.partner_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign bid_cpg	ON (bid_cpg.id = bid.campaign_id)
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON (cnv_cpg.id = cnv.campaign_id)
 	WHERE
 		lead.step = 'lead'
+)
+
+SELECT
+	lead_id,
+	lead_uuid,
+	lead_dt,
+	lead_aff_id,
+	lead_affiliate,
+	lead_aff_public,
+	lead_aff_private,
+	lead_trk_public,
+	lead_trk_private,
+	lead_ping_tree_id,
+	lead_ping_tree,
+	lead_vertical_id,
+
+	lead_state,
+	lead_dob,
+	lead_NMI,
+	lead_RLA,
+	lead_bank_account_type,
+	lead_credit_score,
+	lead_home_owner,
+	lead_income_type,
+	lead_loan_reason,
+	lead_age,
+
+	ith_lead,
+
+	-- bid
+	bid_attempted,
+	bid_success,
+
+	bid_external_id,
+	bid_client_application_id,
+	bid_campaign_id,
+	bid_campaign,
+	if(ith_lead = 1, bid_rev, NULL)		AS bid_rev,			-- direct revenue
+	if(ith_lead = 1, bid_amount, NULL)	AS bid_amount,
+
+	bid_type,
+	bid_identifier,
+	bid_dt,
+	bid_subid,
+	bid_accepted,
+	bid_value,
+	IF(bid_accepted AND count_cost, bid_value, 0) AS spend,
+
+	-- result
+	result_id,
+	result_uuid,
+	result_dt,
+	result_trk_public,
+	result_trk_private,
+	result_ping_tree_id,
+	result_ping_tree,
+	result_vertical_id,
+	ith_result,
+
+	cnv_uuid,
+	cnv_external_id,
+	cnv_client_application_id,
+	cnv_partner_id,
+	cnv_partner,
+	cnv_dt,
+	fnd_dt,
+
+	cnv_campaign_id,
+	cnv_campaign,
+	cnv_threshold,
+	cnv_tier_threshold,
+	cnv_rev,
+	cnv_payout,
+	cnv_boosted,
+	cnv_request_terminate,
+	cnv_internal,
+
+	-- partition details for debug
+	lead_part,
+	bid_part,
+	bidres_part,
+	result_part,
+	cnv_part
+FROM
+	dat
