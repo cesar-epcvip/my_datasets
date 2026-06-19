@@ -1,17 +1,18 @@
-/* marketplace - Credible - v0.1.2
+/* marketplace - Credible - v0.1.4
  *	Cesar
  *	2026-06-15
  *
  *	ENG-31094	- Credible Marketplace bid win/loss report
  *				- Credible posts back to DOIS via the Marketplace Auction Win Feedback API (DOIS-2560)
  *	ENG-34031	- adding bid attempt ct
+ *	ENG-35263	- data change... no longer linked via private trk code as of 2026-06-17 09:00
  */
 
 WITH
 /* query window: -15 days incremental, -75 days backfill */
 options AS (
 	SELECT
-		(NOW() < TIMESTAMP '2026-06-16 13:30:00 US/Pacific') AS backfill
+		(NOW() < TIMESTAMP '2026-06-18 14:45:00 US/Pacific') AS backfill
 ),
 date_params AS (
 	SELECT
@@ -23,7 +24,10 @@ date_params AS (
 		IF ((SELECT backfill FROM options),
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-		) AS ed
+		) AS ed,
+
+		(TIMESTAMP '2026-03-26 09:00:00 US/Pacific')	AS dt_bidres_id_changed,
+		(TIMESTAMP '2026-06-17 08:00:00 US/Pacific')	AS dt_lead_to_result_link_changed
 ),
 /* Credible affiliates; step='lead' = lead submitters, step='result' = marketplace result receivers */
 relevant_affs AS (
@@ -121,6 +125,9 @@ app AS (
 			TRY(data_home_owner = 'true')								AS data_home_owner,
 			TRY(from_base(data_income_type, 10))						AS data_income_type,
 			TRY(from_base(data_loan_reason, 10))						AS data_loan_reason,
+
+			TRY(CAST(data_client_applicant_id AS UUID))					AS cl_applicant_id,
+			TRY(CAST(data_client_affiliate_click_id AS UUID))			AS cl_affiliate_click_id,
 
 			concat(year, '-', month, '-', day, ' ', hour) AS part,
 			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) AS rn
@@ -244,21 +251,29 @@ dat AS (
 		app lead
 		LEFT JOIN bidatt		ON (bidatt.application_id = lead.id)
 		LEFT JOIN cnv bid		ON (bid.application_id = lead.id
-								AND bid.campaign_id = bidatt.campaign_id)
+									AND bid.campaign_id = bidatt.campaign_id
+								)
 		LEFT JOIN bidres		ON (
 									(
-										bidres.created_at >  TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+										bidres.created_at >  (SELECT dt_bidres_id_changed FROM date_params)
 										AND bidres.identifier = lead.uuid
-										OR
-										bidres.created_at <= TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+									  OR
+										bidres.created_at <= (SELECT dt_bidres_id_changed FROM date_params)
 										AND bidres.data_subid = lead.trk_private
 									)
 									AND bidatt.approved = 1
 								)
 
 		LEFT JOIN app result	ON (result.step = 'result'
-								AND element_at(split(result.trk_private, ':'), -1) = lead.trk_private
-								AND bid.campaign_id IS NOT NULL)
+									AND (
+										result.created_at >= (SELECT dt_lead_to_result_link_changed FROM date_params)
+										AND lead.cl_applicant_id = result.cl_affiliate_click_id
+									  OR
+										result.created_at  < (SELECT dt_lead_to_result_link_changed FROM date_params)
+										AND element_at(split(result.trk_private, ':'), -1) = lead.trk_private
+									)
+									AND bid.campaign_id IS NOT NULL
+								)
 		LEFT JOIN cnv			ON (cnv.application_id = result.id)
 
 		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree lead_pt	ON (lead_pt.id = lead.ping_tree_id)
