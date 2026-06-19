@@ -1,17 +1,42 @@
-/* marketplace - Credible - v0.1.2
+/* marketplace - Credible - grouped - v1.1.1
  *	Cesar
- *	2026-06-15
+ *	2026-06-19
  *
- *	ENG-31094	- Credible Marketplace bid win/loss report
- *				- Credible posts back to DOIS via the Marketplace Auction Win Feedback API (DOIS-2560)
- *	ENG-34031	- adding bid attempt ct
+ *	
+ * epc31094	- Credible Marketplace bid win/loss report
+ *			- Credible posts back to DOIS via the Marketplace Auction Win Feedback API (DOIS-2560)
+ * epc34031	- adding bid attempt ct
+ * epc35263	- data change...
+ *			- no longer linked via private trk code as of 2026-06-17 09:00
+ *	v1.1.1	- fix: lead -> result link is now anchored on the result app's OWN keys, so the
+ *			  result's revenue spans the full window regardless of its vertical. Downstream
+ *			  callctr/dyndec apps are unioned in as separate revenue, parent-linked to the result.
+ *			  (v0.1.0 wrongly routed a result's link keys through a parent when its own vertical
+ *			  was 22/23, dropping all but the most recent ~3 days of revenue.)
+ *
+ *	Even-style revenue grouping (hybrid / callctr / dyndec / boosted / terminate / internal)
+ *	ported onto the Credible data model. Row-level output, same columns as the source
+ *	Credible query plus a "group" tag per revenue event.
+ *
+ *	Core logic still follows 'marketplace - Credible.sql':
+ *		- date handling: options/date_params backfill window + the two dt_* change timestamps
+ *		- lead -> bidres and lead -> result links keep their timestamp-dependent rules
+ *
+ *	Difference vs Credible: revenue is captured Even-style. The result app's own
+ *	conversion(s) carry hybrid/boosted/terminate/internal revenue; call-center (vertical 22)
+ *	and dynamic-decline (vertical 23) revenue arrive on separate downstream apps, captured via
+ *	parent-linking (scs_uuid / client_application_id) back to the hybrid result app — which
+ *	links to the lead via the Credible timestamp logic.
  */
 
 WITH
-/* query window: -15 days incremental, -75 days backfill */
+/* query window: -15 days incremental, -75 days backfill
+ *	single st..ed window for everything (no Even-style funded sieve), so downstream callctr/dyndec apps + their conversions must land inside the same window.
+ *	Given the -15/-75d window that's usually fine, but late-funding downstream revenue could fall out.
+ */
 options AS (
 	SELECT
-		(NOW() < TIMESTAMP '2026-06-16 13:30:00 US/Pacific') AS backfill
+		(NOW() < TIMESTAMP '2026-06-18 14:45:00 US/Pacific') AS backfill
 ),
 date_params AS (
 	SELECT
@@ -23,7 +48,10 @@ date_params AS (
 		IF ((SELECT backfill FROM options),
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-		) AS ed
+		) AS ed,
+
+		(TIMESTAMP '2026-03-26 09:00:00 US/Pacific')	AS dt_bidres_id_changed,
+		(TIMESTAMP '2026-06-17 08:00:00 US/Pacific')	AS dt_lead_to_result_link_changed
 ),
 /* Credible affiliates; step='lead' = lead submitters, step='result' = marketplace result receivers */
 relevant_affs AS (
@@ -63,7 +91,7 @@ bidatt AS (
 				AND (SELECT date_format(ed AT TIME ZONE 'US/Pacific', '%Y-%m-%d %H') FROM date_params)
 		AND a.partner_id = 260 -- internal marketplace
 ),
-/* conversions for Credible affiliates; used twice — as bid (lead cnv) and result cnv */
+/* conversions for Credible affiliates; used as bid (lead cnv) and as the result-side revenue cnv */
 cnv AS (
 	SELECT *
 	FROM (
@@ -83,6 +111,7 @@ cnv AS (
 			boosted,
 			json_extract_scalar(flags, '$.request_terminate')	AS cnv_request_terminate,
 			json_extract_scalar(flags, '$.internal')			AS cnv_internal,
+			json_extract_scalar(flags, '$.secure_price_reject')	AS cnv_secure_price_reject,
 			concat(year, '-', month, '-', day, ' ', hour) AS part,
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS rn
 		FROM
@@ -96,13 +125,19 @@ cnv AS (
 	WHERE
 		rn = 1
 ),
-/* applications for Credible affiliates; used twice — aliased as 'lead' and 'result' in final SELECT */
+/* applications for Credible affiliates; lead + result steps in one pull.
+ * adds vertical_id (group classification) and the two downstream parent-link keys:
+ *	scs_uuid					<- data_client_reference_id	(call-center child -> parent)
+ *	client_application_id_int	<- data_client_application_id	(dynamic-decline child -> parent)
+ */
 app AS (
 	SELECT
 		relevant_affs.step,
 		q.*,
-		dim_tracking_code.private AS trk_private,
-		dim_tracking_code.public AS trk_public
+		dim_tracking_code.private	AS trk_private,
+		dim_tracking_code.public	AS trk_public,
+		dim_ping_tree.vertical_id	AS vertical_id,
+		dim_ping_tree.name			AS ping_tree
 	FROM (
 		SELECT
 			id,
@@ -122,6 +157,11 @@ app AS (
 			TRY(from_base(data_income_type, 10))						AS data_income_type,
 			TRY(from_base(data_loan_reason, 10))						AS data_loan_reason,
 
+			TRY(CAST(data_client_applicant_id AS UUID))					AS cl_applicant_id,
+			TRY(CAST(data_client_affiliate_click_id AS UUID))			AS cl_affiliate_click_id,
+			TRY(CAST(data_client_reference_id AS UUID))					AS scs_uuid,					-- parent SCS link (call-center child)
+			TRY(CAST(data_client_application_id AS BIGINT))				AS client_application_id_int,	-- parent app id (dynamic-decline child)
+
 			concat(year, '-', month, '-', day, ' ', hour) AS part,
 			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) AS rn
 		FROM
@@ -132,8 +172,9 @@ app AS (
 					AND (SELECT ed FROM date_params)
 			AND affiliate_id IN (SELECT id FROM relevant_affs)
 	) q
-		LEFT JOIN dois_prod_curated_parquet.dim_tracking_code ON dim_tracking_code.id = q.tracking_code_id
-		LEFT JOIN relevant_affs ON relevant_affs.id = q.affiliate_id
+		LEFT JOIN dois_prod_curated_parquet.dim_tracking_code	ON dim_tracking_code.id = q.tracking_code_id
+		LEFT JOIN relevant_affs									ON relevant_affs.id = q.affiliate_id
+		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree		ON dim_ping_tree.id = q.ping_tree_id
 	WHERE rn = 1
 ),
 /* Credible bid win/loss postbacks via Marketplace Auction Win Feedback API (external_event); matched to lead by trk_private subid */
@@ -154,6 +195,170 @@ bidres AS (
 			BETWEEN (SELECT st FROM date_params)
 				AND (SELECT ed FROM date_params)
 ),
+
+/* Even-style revenue grouping (result side), anchored on the result app.
+ *	Every row exposes the *anchor result's own* keys as link_* so the lead -> result
+ *	join in dat keeps the Credible timestamp-dependent rule (cl_applicant_id /
+ *	trk_private subid) untouched — regardless of the result's own vertical.
+ *
+ *	Three sources of result-side revenue, unioned:
+ *		(a) the result app's OWN conversion(s)        -> hybrid / boosted / terminate / securePR / internal
+ *		(b) downstream call-center apps (vertical 22) -> parent-linked via scs_uuid
+ *		(c) downstream dyn-decline apps (vertical 23) -> parent-linked via client_application_id
+ *	For (b)/(c) the result_* columns describe the downstream revenue app; link_* still
+ *	carries the parent (anchor) result's keys so it ties back to the same lead.
+ */
+rev AS (
+	-- (a) the result app's own conversion(s)
+	SELECT
+		r.id			AS result_id,
+		r.uuid			AS result_uuid,
+		r.created_at	AS result_dt,
+		r.trk_public	AS result_trk_public,
+		r.trk_private	AS result_trk_private,
+		r.ping_tree_id	AS result_ping_tree_id,
+		r.ping_tree		AS result_ping_tree,
+		r.vertical_id	AS result_vertical_id,
+		r.part			AS result_part,
+
+		CASE
+			WHEN r.vertical_id = 22							THEN 'callctr'
+			WHEN r.vertical_id = 23							THEN 'dyndec'
+			WHEN cnv.boosted = true							THEN 'hyb_boosted'
+			WHEN cnv.cnv_request_terminate = 'true'			THEN 'hyb_terminate'
+			WHEN cnv.cnv_secure_price_reject = 'true'		THEN 'hyb_securePR'
+			WHEN cnv.cnv_internal = 'true'					THEN 'hyb_internal'
+			ELSE 'hybrid'
+		END AS				"group",
+
+		cnv.id						AS cnv_id,			-- used only for dedup ordering in dat
+		cnv.uuid					AS cnv_uuid,
+		cnv.external_id				AS cnv_external_id,
+		cnv.client_application_id	AS cnv_client_application_id,
+		cnv.partner_id				AS cnv_partner_id,
+		dim_partner.name			AS cnv_partner,
+		cnv.created_at				AS cnv_dt,
+		cnv.funded_at				AS fnd_dt,
+		cnv.campaign_id				AS cnv_campaign_id,
+		cnv_cpg.name				AS cnv_campaign,
+		cnv_cpg.threshold			AS cnv_threshold,
+		cnv_cpg.tier_threshold		AS cnv_tier_threshold,
+		CAST(cnv.price AS DECIMAL(12, 2)) + CAST(COALESCE(cnv.price_adjustment, 0) AS DECIMAL(12, 2)) AS cnv_rev,
+		cnv.payout					AS cnv_payout,
+		cnv.part					AS cnv_part,
+
+		-- link keys = the result's OWN keys
+		r.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
+		r.trk_private				AS link_trk_private,
+		r.created_at				AS link_created_at
+	FROM
+		app r
+		LEFT JOIN cnv ON cnv.application_id = r.id
+		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON dim_partner.id = cnv.partner_id
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON cnv_cpg.id = cnv.campaign_id
+	WHERE
+		r.step = 'result'
+
+	UNION ALL
+
+	-- (b) downstream call-center apps (vertical 22), parent-linked to the result via scs_uuid
+	SELECT
+		c.id			AS result_id,
+		c.uuid			AS result_uuid,
+		c.created_at	AS result_dt,
+		c.trk_public	AS result_trk_public,
+		c.trk_private	AS result_trk_private,
+		c.ping_tree_id	AS result_ping_tree_id,
+		c.ping_tree		AS result_ping_tree,
+		c.vertical_id	AS result_vertical_id,
+		c.part			AS result_part,
+
+		'callctr'		AS "group",
+
+		cnv.id						AS cnv_id,
+		cnv.uuid					AS cnv_uuid,
+		cnv.external_id				AS cnv_external_id,
+		cnv.client_application_id	AS cnv_client_application_id,
+		cnv.partner_id				AS cnv_partner_id,
+		dim_partner.name			AS cnv_partner,
+		cnv.created_at				AS cnv_dt,
+		cnv.funded_at				AS fnd_dt,
+		cnv.campaign_id				AS cnv_campaign_id,
+		cnv_cpg.name				AS cnv_campaign,
+		cnv_cpg.threshold			AS cnv_threshold,
+		cnv_cpg.tier_threshold		AS cnv_tier_threshold,
+		cnv.price + cnv.price_adjustment	AS cnv_rev,
+		cnv.payout					AS cnv_payout,
+		cnv.part					AS cnv_part,
+
+		-- link keys = the PARENT (anchor) result's keys
+		r.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
+		r.trk_private				AS link_trk_private,
+		r.created_at				AS link_created_at
+	FROM
+		app r
+		JOIN app c ON (
+			c.vertical_id = 22
+			AND c.id <> r.id
+			AND c.scs_uuid = r.scs_uuid
+		)
+		LEFT JOIN cnv ON cnv.application_id = c.id
+		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON dim_partner.id = cnv.partner_id
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON cnv_cpg.id = cnv.campaign_id
+	WHERE
+		r.step = 'result'
+		AND r.vertical_id NOT IN (22, 23)	-- parent is the hybrid result the child came from
+
+	UNION ALL
+
+	-- (c) downstream dynamic-decline apps (vertical 23), parent-linked to the result via client_application_id
+	SELECT
+		c.id			AS result_id,
+		c.uuid			AS result_uuid,
+		c.created_at	AS result_dt,
+		c.trk_public	AS result_trk_public,
+		c.trk_private	AS result_trk_private,
+		c.ping_tree_id	AS result_ping_tree_id,
+		c.ping_tree		AS result_ping_tree,
+		c.vertical_id	AS result_vertical_id,
+		c.part			AS result_part,
+
+		'dyndec'		AS "group",
+
+		cnv.id						AS cnv_id,
+		cnv.uuid					AS cnv_uuid,
+		cnv.external_id				AS cnv_external_id,
+		cnv.client_application_id	AS cnv_client_application_id,
+		cnv.partner_id				AS cnv_partner_id,
+		dim_partner.name			AS cnv_partner,
+		cnv.created_at				AS cnv_dt,
+		cnv.funded_at				AS fnd_dt,
+		cnv.campaign_id				AS cnv_campaign_id,
+		cnv_cpg.name				AS cnv_campaign,
+		cnv_cpg.threshold			AS cnv_threshold,
+		cnv_cpg.tier_threshold		AS cnv_tier_threshold,
+		cnv.price + cnv.price_adjustment	AS cnv_rev,
+		cnv.payout					AS cnv_payout,
+		cnv.part					AS cnv_part,
+
+		r.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
+		r.trk_private				AS link_trk_private,
+		r.created_at				AS link_created_at
+	FROM
+		app r
+		JOIN app c ON (
+			c.vertical_id = 23
+			AND c.id <> r.id
+			AND c.client_application_id_int = r.id
+		)
+		LEFT JOIN cnv ON cnv.application_id = c.id
+		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON dim_partner.id = cnv.partner_id
+		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON cnv_cpg.id = cnv.campaign_id
+	WHERE
+		r.step = 'result'
+		AND r.vertical_id NOT IN (22, 23)
+),
+
 dat AS (
 	SELECT
 		lead.id								AS lead_id,
@@ -166,8 +371,8 @@ dat AS (
 		lead.trk_public						AS lead_trk_public,
 		lead.trk_private					AS lead_trk_private,
 		lead.ping_tree_id					AS lead_ping_tree_id,
-		lead_pt.name						AS lead_ping_tree,
-		lead_pt.vertical_id					AS lead_vertical_id,
+		lead.ping_tree						AS lead_ping_tree,
+		lead.vertical_id					AS lead_vertical_id,
 
 		lead.data_state						AS lead_state,
 		lead.data_dob						AS lead_dob,
@@ -180,7 +385,7 @@ dat AS (
 		lead.data_loan_reason				AS lead_loan_reason,
 
 		date_diff('year', lead.data_dob, lead.created_at) AS lead_age,
-		ROW_NUMBER() OVER(PARTITION BY lead.id ORDER BY cnv.id ASC) AS ith_lead,	-- used to deduplicate bid data
+		ROW_NUMBER() OVER(PARTITION BY lead.id ORDER BY rev.cnv_id ASC) AS ith_lead,	-- used to deduplicate bid data
 
 		-- bid
 		bidatt.processed					AS bid_attempted,
@@ -188,7 +393,6 @@ dat AS (
 
 		bid.external_id						AS bid_external_id,
 		bid.client_application_id			AS bid_client_application_id,
-		-- bid.partner_id					AS bid_partner_id,
 		bid.campaign_id						AS bid_campaign_id,
 		bid_cpg.name						AS bid_campaign,
 		bid.price + bid.price_adjustment	AS bid_rev,					-- direct revenue
@@ -201,72 +405,74 @@ dat AS (
 		bidres.data_bid_accepted			AS bid_accepted,
 		bidres.data_bid_value				AS bid_value,
 
-		1 = ROW_NUMBER() OVER(PARTITION BY bidres.identifier ORDER BY cnv.id ASC) AS count_cost,
+		1 = ROW_NUMBER() OVER(PARTITION BY bidres.identifier ORDER BY rev.cnv_id ASC) AS count_cost,
 
+		-- group tag (describes the result-side revenue event)
+		rev."group"							AS "group",
 
 		-- result
-		result.id							AS result_id,
-		result.uuid							AS result_uuid,
-		result.created_at					AS result_dt,
-		result.trk_public					AS result_trk_public,
-		result.trk_private					AS result_trk_private,
-		result.ping_tree_id					AS result_ping_tree_id,
-		res_pt.name							AS result_ping_tree,
-		res_pt.vertical_id					AS result_vertical_id,
+		rev.result_id						AS result_id,
+		rev.result_uuid						AS result_uuid,
+		rev.result_dt						AS result_dt,
+		rev.result_trk_public				AS result_trk_public,
+		rev.result_trk_private				AS result_trk_private,
+		rev.result_ping_tree_id				AS result_ping_tree_id,
+		rev.result_ping_tree				AS result_ping_tree,
+		rev.result_vertical_id				AS result_vertical_id,
 
-		IF (result.id IS NULL, NULL, ROW_NUMBER() OVER(PARTITION BY result.id ORDER BY cnv.id ASC)) AS ith_result,	-- used to deduplicate result leads
+		IF (rev.result_id IS NULL, NULL, ROW_NUMBER() OVER(PARTITION BY rev.result_id ORDER BY rev.cnv_id ASC)) AS ith_result,	-- used to deduplicate result leads
 
-		cnv.uuid							AS cnv_uuid,
-		cnv.external_id						AS cnv_external_id,
-		cnv.client_application_id			AS cnv_client_application_id,
-		cnv.partner_id						AS cnv_partner_id,
-		dim_partner.name					AS cnv_partner,
-		cnv.created_at						AS cnv_dt,
-		cnv.funded_at						AS fnd_dt,
+		rev.cnv_uuid						AS cnv_uuid,
+		rev.cnv_external_id					AS cnv_external_id,
+		rev.cnv_client_application_id		AS cnv_client_application_id,
+		rev.cnv_partner_id					AS cnv_partner_id,
+		rev.cnv_partner						AS cnv_partner,
+		rev.cnv_dt							AS cnv_dt,
+		rev.fnd_dt							AS fnd_dt,
 
-		cnv.campaign_id						AS cnv_campaign_id,
-		cnv_cpg.name						AS cnv_campaign,
-		cnv_cpg.threshold					AS cnv_threshold,
-		cnv_cpg.tier_threshold				AS cnv_tier_threshold,
-		cnv.price + cnv.price_adjustment	AS cnv_rev,
-		cnv.payout							AS cnv_payout,
-		cnv.boosted							AS cnv_boosted,
-		cnv.cnv_request_terminate			AS cnv_request_terminate,
-		cnv.cnv_internal					AS cnv_internal,
+		rev.cnv_campaign_id					AS cnv_campaign_id,
+		rev.cnv_campaign					AS cnv_campaign,
+		rev.cnv_threshold					AS cnv_threshold,
+		rev.cnv_tier_threshold				AS cnv_tier_threshold,
+		rev.cnv_rev							AS cnv_rev,
+		rev.cnv_payout						AS cnv_payout,
 
 		-- partition details for debug
 		lead.part							AS lead_part,
 		bid.part							AS bid_part,
 		bidres.part							AS bidres_part,
-		result.part							AS result_part,
-		cnv.part							AS cnv_part
+		rev.result_part						AS result_part,
+		rev.cnv_part						AS cnv_part
 	FROM
 		app lead
 		LEFT JOIN bidatt		ON (bidatt.application_id = lead.id)
 		LEFT JOIN cnv bid		ON (bid.application_id = lead.id
-								AND bid.campaign_id = bidatt.campaign_id)
+									AND bid.campaign_id = bidatt.campaign_id
+								)
 		LEFT JOIN bidres		ON (
 									(
-										bidres.created_at >  TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+										bidres.created_at >  (SELECT dt_bidres_id_changed FROM date_params)
 										AND bidres.identifier = lead.uuid
-										OR
-										bidres.created_at <= TIMESTAMP '2026-03-26 09:00:00 US/Pacific'
+									  OR
+										bidres.created_at <= (SELECT dt_bidres_id_changed FROM date_params)
 										AND bidres.data_subid = lead.trk_private
 									)
 									AND bidatt.approved = 1
 								)
 
-		LEFT JOIN app result	ON (result.step = 'result'
-								AND element_at(split(result.trk_private, ':'), -1) = lead.trk_private
-								AND bid.campaign_id IS NOT NULL)
-		LEFT JOIN cnv			ON (cnv.application_id = result.id)
+		LEFT JOIN rev			ON (
+									(
+										rev.link_created_at >= (SELECT dt_lead_to_result_link_changed FROM date_params)
+										AND lead.cl_applicant_id = rev.link_cl_affiliate_click_id
+									  OR
+										rev.link_created_at  < (SELECT dt_lead_to_result_link_changed FROM date_params)
+										AND element_at(split(rev.link_trk_private, ':'), -1) = lead.trk_private
+									)
+									AND bid.campaign_id IS NOT NULL
+								)
 
-		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree lead_pt	ON (lead_pt.id = lead.ping_tree_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_ping_tree res_pt	ON (res_pt.id = result.ping_tree_id)
 		LEFT JOIN dois_prod_curated_parquet.dim_affiliate			ON (dim_affiliate.id = lead.affiliate_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_partner				ON (dim_partner.id = cnv.partner_id)
 		LEFT JOIN dois_prod_curated_parquet.dim_campaign bid_cpg	ON (bid_cpg.id = bid.campaign_id)
-		LEFT JOIN dois_prod_curated_parquet.dim_campaign cnv_cpg	ON (cnv_cpg.id = cnv.campaign_id)
 	WHERE
 		lead.step = 'lead'
 )
@@ -317,6 +523,9 @@ SELECT
 	bid_value,
 	IF(bid_accepted AND count_cost, bid_value, 0) AS spend,
 
+	-- group tag (hybrid / callctr / dyndec / hyb_boosted / hyb_terminate / hyb_internal)
+	"group",
+
 	-- result
 	result_id,
 	result_uuid,
@@ -342,9 +551,6 @@ SELECT
 	cnv_tier_threshold,
 	cnv_rev,
 	cnv_payout,
-	cnv_boosted,
-	cnv_request_terminate,
-	cnv_internal,
 
 	-- partition details for debug
 	lead_part,
