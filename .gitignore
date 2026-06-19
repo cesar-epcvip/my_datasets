@@ -5,3 +5,5 @@ my datasets.code-workspace
 *.xlsx
 *.png
 knowledge/*
+*.parquet
+*.rds
