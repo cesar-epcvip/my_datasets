@@ -35,16 +35,15 @@ WITH
  */
 options AS (
 	SELECT
-		(NOW() < TIMESTAMP '2026-07-13 18:00:00 US/Pacific'
-		OR
-		date_format(NOW() AT TIME ZONE 'US/Pacific', '%a %H') = 'Mon 04') AS backfill
+		(
+			NOW() < TIMESTAMP '2026-07-17 16:00:00 US/Pacific'
+		) AS backfill
 ),
 date_params AS (
 	SELECT
 		IF ((SELECT backfill FROM options),
-			date_add('day',   -84, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			--date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-			  date_add('day',   -2, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			date_add('day',   -77, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
 		IF ((SELECT backfill FROM options),
@@ -247,8 +246,8 @@ cst AS (
 		ROW_NUMBER() OVER(PARTITION BY lead.id ORDER BY bid.id)				AS ith_lead,	-- dedup bid revenue
 
 		-- bid
-		bidatt.processed					AS bid_attempted,
-		bidatt.approved						AS bid_success,
+		CAST(bidatt.processed AS BIGINT)	AS bid_attempted,
+		CAST(bidatt.approved AS BIGINT)		AS bid_success,
 		bid.external_id						AS bid_external_id,
 		bid.client_application_id			AS bid_client_application_id,
 		bid.campaign_id						AS bid_campaign_id,
@@ -515,21 +514,21 @@ dat AS (
 		NULL								AS ith_lead,
 
 		-- bid (nulled on revenue rows)
-		NULL	AS bid_attempted,
-		NULL	AS bid_success,
-		NULL	AS bid_external_id,
-		NULL	AS bid_client_application_id,
-		NULL	AS bid_campaign_id,
-		NULL	AS bid_campaign,
-		NULL	AS bid_rev,
-		NULL	AS bid_amount,
-		NULL	AS bid_type,
-		NULL	AS bid_identifier,
-		NULL	AS bid_dt,
-		NULL	AS bid_subid,
-		NULL	AS bid_accepted,
-		NULL	AS bid_value,
-		NULL	AS count_cost,
+		CAST(NULL AS BIGINT)	AS bid_attempted,
+		CAST(NULL AS BIGINT)	AS bid_success,
+		NULL					AS bid_external_id,
+		NULL					AS bid_client_application_id,
+		NULL					AS bid_campaign_id,
+		NULL					AS bid_campaign,
+		NULL					AS bid_rev,
+		NULL					AS bid_amount,
+		NULL					AS bid_type,
+		NULL					AS bid_identifier,
+		NULL					AS bid_dt,
+		NULL					AS bid_subid,
+		NULL					AS bid_accepted,
+		NULL					AS bid_value,
+		NULL					AS count_cost,
 
 		-- group tag (describes the result-side revenue event)
 		rev."group"							AS "group",
@@ -617,7 +616,7 @@ SELECT
 	bid_attempted,
 	bid_success,
 
-	bid_external_id,
+	CAST(bid_external_id AS varchar) bid_external_id,
 	bid_client_application_id,
 	bid_campaign_id,
 	bid_campaign,
@@ -648,7 +647,7 @@ SELECT
 	ith_result,
 
 	CAST(cnv_uuid AS varchar) cnv_uuid,
-	cnv_external_id,
+	CAST(cnv_external_id AS varchar) cnv_external_id,
 	cnv_client_application_id,
 	cnv_partner_id,
 	cnv_partner,
