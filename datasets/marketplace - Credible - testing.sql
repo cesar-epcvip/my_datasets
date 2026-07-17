@@ -5,7 +5,7 @@ WITH
  */
 options AS (
 	SELECT
-		(NOW() < TIMESTAMP '2026-07-09 18:00:00 US/Pacific'
+		(NOW() < TIMESTAMP '2026-07-13 18:00:00 US/Pacific'
 		OR
 		date_format(NOW() AT TIME ZONE 'US/Pacific', '%a %H') = 'Mon 04') AS backfill
 ),

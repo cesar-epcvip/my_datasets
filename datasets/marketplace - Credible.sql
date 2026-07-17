@@ -1,4 +1,4 @@
-/* marketplace - Credible - grouped - v1.2.0
+/* marketplace - Credible - grouped - v1.2.1
  *	Cesar
  *	2026-06-19
  *
@@ -15,6 +15,9 @@
  *			  rows (rev). Cost and revenue are separate rows — cost rows null the result/cnv
  *			  columns; revenue rows null the bid columns but keep lead_* context (via the
  *			  timestamp link rule) for grouping/filtering. All rows from both sides are kept.
+ *	v1.2.1	- corrected lead <- result link
+ *			  was mapping result.client_affiliate_click_id to lead.client_applicant_id instead of lead.uuid
+ *			  keeping that map as a fallback, as some results seem to use that for some reason...
  *
  *	Even-style revenue grouping (hybrid / callctr / dyndec / boosted / terminate / internal)
  *	ported onto the Credible data model. Row-level output, same columns as the source
@@ -23,12 +26,6 @@
  *	Core logic still follows 'marketplace - Credible.sql':
  *		- date handling: options/date_params backfill window + the two dt_* change timestamps
  *		- lead -> bidres and lead -> result links keep their timestamp-dependent rules
- *
- *	Difference vs Credible: revenue is captured Even-style. The result app's own
- *	conversion(s) carry hybrid/boosted/terminate/internal revenue; call-center (vertical 22)
- *	and dynamic-decline (vertical 23) revenue arrive on separate downstream apps, captured via
- *	parent-linking (scs_uuid / client_application_id) back to the hybrid result app — which
- *	links to the lead via the Credible timestamp logic.
  */
 
 WITH
@@ -45,8 +42,9 @@ options AS (
 date_params AS (
 	SELECT
 		IF ((SELECT backfill FROM options),
-			date_add('day',   -75, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('day',   -15, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			date_add('day',   -84, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			--date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			  date_add('day',   -2, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
 		IF ((SELECT backfill FROM options),
@@ -160,7 +158,7 @@ app AS (
 	FROM (
 		SELECT
 			id,
-			uuid,
+			CAST(uuid AS UUID)		AS uuid,
 			created_at,
 			affiliate_id,
 			tracking_code_id,
@@ -199,9 +197,9 @@ app AS (
 /* Credible bid win/loss postbacks via Marketplace Auction Win Feedback API (external_event); matched to lead by trk_private subid */
 bidres AS (
 	SELECT
-		uuid,
+		CAST(uuid AS UUID) AS uuid,
 		type,
-		identifier,
+		CAST(identifier AS UUID) AS identifier,
 		created_at,
 		json_extract_scalar(data, '$.subid')							AS data_subid,
 		json_extract_scalar(data, '$.bid_accepted') = '1'				AS data_bid_accepted,
@@ -220,6 +218,8 @@ bidres AS (
  */
 cst AS (
 	SELECT
+		lead.created_at						AS data_dt,
+
 		lead.id								AS lead_id,
 		lead.uuid							AS lead_uuid,
 		lead.created_at						AS lead_dt,
@@ -329,25 +329,25 @@ rev AS (
 	-- (a) the result app's own conversion(s)
 	SELECT
 		CASE
-			WHEN r.vertical_id = 22							THEN 'callctr_'
-			WHEN r.vertical_id = 23							THEN 'dyndec_'
+			WHEN app.vertical_id = 22							THEN 'callctr_'
+			WHEN app.vertical_id = 23							THEN 'dyndec_'
 			WHEN cnv.boosted = true							THEN 'hyb_boosted'
 			WHEN cnv.cnv_request_terminate = 'true'			THEN 'hyb_terminate'
 			WHEN cnv.cnv_secure_price_reject = 'true'		THEN 'hyb_securePR'
 			WHEN cnv.cnv_internal = 'true'					THEN 'hyb_internal'
 			ELSE 'hybrid'
-		END AS				"group",
+		END AS "group",
 
-		r.id			AS result_id,
-		r.uuid			AS result_uuid,
-		r.created_at	AS result_dt,
-		r.affiliate_id	AS result_aff_id,
-		r.trk_public	AS result_trk_public,
-		r.trk_private	AS result_trk_private,
-		r.ping_tree_id	AS result_ping_tree_id,
-		r.ping_tree		AS result_ping_tree,
-		r.vertical_id	AS result_vertical_id,
-		r.part			AS result_part,
+		app.id						AS result_id,
+		app.uuid					AS result_uuid,
+		app.created_at				AS result_dt,
+		app.affiliate_id			AS result_aff_id,
+		app.trk_public				AS result_trk_public,
+		app.trk_private				AS result_trk_private,
+		app.ping_tree_id			AS result_ping_tree_id,
+		app.ping_tree				AS result_ping_tree,
+		app.vertical_id				AS result_vertical_id,
+		app.part					AS result_part,
 
 		cnv.id						AS cnv_id,			-- used only for dedup ordering in dat
 		cnv.uuid					AS cnv_uuid,
@@ -366,32 +366,32 @@ rev AS (
 		cnv.part					AS cnv_part,
 
 		-- link keys = the result's OWN keys
-		r.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
-		r.trk_private				AS link_trk_private,
-		r.created_at				AS link_created_at
+		app.cl_affiliate_click_id	AS link_cl_affiliate_click_id,
+		app.trk_private				AS link_trk_private,
+		app.created_at				AS link_created_at
 	FROM
-		app r
-		LEFT JOIN cnv ON cnv.application_id = r.id
+		app
+		LEFT JOIN cnv ON cnv.application_id = app.id
 	WHERE
-		r.step = 'result'
-		AND r.vertical_id NOT IN (22, 23)
+		app.step = 'result'
+		AND app.vertical_id NOT IN (22, 23)
 
 	UNION ALL
 
 	-- (b) downstream call-center apps (vertical 22), parent-linked to the result via scs_uuid
 	SELECT
-		'callctr'		AS "group",
+		'callctr'					AS "group",
 
-		c.id			AS result_id,
-		c.uuid			AS result_uuid,
-		c.created_at	AS result_dt,
-		c.affiliate_id	AS result_aff_id,
-		c.trk_public	AS result_trk_public,
-		c.trk_private	AS result_trk_private,
-		c.ping_tree_id	AS result_ping_tree_id,
-		c.ping_tree		AS result_ping_tree,
-		c.vertical_id	AS result_vertical_id,
-		c.part			AS result_part,
+		c.id						AS result_id,
+		c.uuid						AS result_uuid,
+		c.created_at				AS result_dt,
+		c.affiliate_id				AS result_aff_id,
+		c.trk_public				AS result_trk_public,
+		c.trk_private				AS result_trk_private,
+		c.ping_tree_id				AS result_ping_tree_id,
+		c.ping_tree					AS result_ping_tree,
+		c.vertical_id				AS result_vertical_id,
+		c.part						AS result_part,
 
 		cnv.id						AS cnv_id,
 		cnv.uuid					AS cnv_uuid,
@@ -410,7 +410,7 @@ rev AS (
 		cnv.part					AS cnv_part,
 
 		-- link keys = the PARENT (anchor) result's keys
-		hyb.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
+		hyb.cl_affiliate_click_id	AS link_cl_affiliate_click_id,
 		hyb.trk_private				AS link_trk_private,
 		hyb.created_at				AS link_created_at
 	FROM
@@ -430,18 +430,18 @@ rev AS (
 
 	-- (c) downstream dynamic-decline apps (vertical 23), parent-linked to the result via client_application_id
 	SELECT
-		'dyndec'		AS "group",
+		'dyndec'					AS "group",
 
-		c.id			AS result_id,
-		c.uuid			AS result_uuid,
-		c.created_at	AS result_dt,
-		c.affiliate_id	AS result_aff_id,
-		c.trk_public	AS result_trk_public,
-		c.trk_private	AS result_trk_private,
-		c.ping_tree_id	AS result_ping_tree_id,
-		c.ping_tree		AS result_ping_tree,
-		c.vertical_id	AS result_vertical_id,
-		c.part			AS result_part,
+		c.id						AS result_id,
+		c.uuid						AS result_uuid,
+		c.created_at				AS result_dt,
+		c.affiliate_id				AS result_aff_id,
+		c.trk_public				AS result_trk_public,
+		c.trk_private				AS result_trk_private,
+		c.ping_tree_id				AS result_ping_tree_id,
+		c.ping_tree					AS result_ping_tree,
+		c.vertical_id				AS result_vertical_id,
+		c.part						AS result_part,
 
 		cnv.id						AS cnv_id,
 		cnv.uuid					AS cnv_uuid,
@@ -459,7 +459,7 @@ rev AS (
 		cnv.payout					AS cnv_payout,
 		cnv.part					AS cnv_part,
 
-		hyb.cl_affiliate_click_id		AS link_cl_affiliate_click_id,
+		hyb.cl_affiliate_click_id	AS link_cl_affiliate_click_id,
 		hyb.trk_private				AS link_trk_private,
 		hyb.created_at				AS link_created_at
 	FROM
@@ -486,6 +486,8 @@ dat AS (
 	UNION ALL
 
 	SELECT
+		rev.result_dt						AS data_dt,
+
 		lead.id								AS lead_id,
 		lead.uuid							AS lead_uuid,
 		lead.created_at						AS lead_dt,
@@ -569,7 +571,12 @@ dat AS (
 									lead.step = 'lead'
 									AND (
 										rev.link_created_at >= (SELECT dt_lead_to_result_link_changed FROM date_params)
-										AND lead.cl_applicant_id = rev.link_cl_affiliate_click_id
+										AND (
+											rev.link_cl_affiliate_click_id = lead.uuid
+											OR
+											lead.cl_applicant_id IS NOT NULL
+											AND rev.link_cl_affiliate_click_id = lead.cl_applicant_id
+										)
 									  OR
 										rev.link_created_at  < (SELECT dt_lead_to_result_link_changed FROM date_params)
 										AND element_at(split(rev.link_trk_private, ':'), -1) = lead.trk_private
@@ -578,8 +585,10 @@ dat AS (
 )
 
 SELECT
+	data_dt,
+
 	lead_id,
-	lead_uuid,
+	CAST(lead_uuid AS varchar) lead_uuid,
 	lead_dt,
 	lead_aff_id,
 	lead_affiliate,
@@ -616,7 +625,7 @@ SELECT
 	if(ith_lead = 1, bid_amount, NULL)	AS bid_amount,
 
 	bid_type,
-	bid_identifier,
+	CAST(bid_identifier AS varchar) bid_identifier,
 	bid_dt,
 	bid_subid,
 	bid_accepted,
@@ -628,7 +637,7 @@ SELECT
 
 	-- result
 	result_id,
-	result_uuid,
+	CAST(result_uuid AS varchar) result_uuid,
 	result_dt,
 	result_aff_id,
 	result_trk_public,
@@ -638,7 +647,7 @@ SELECT
 	result_vertical_id,
 	ith_result,
 
-	cnv_uuid,
+	CAST(cnv_uuid AS varchar) cnv_uuid,
 	cnv_external_id,
 	cnv_client_application_id,
 	cnv_partner_id,
