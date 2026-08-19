@@ -1,9 +1,17 @@
-/* aba_lookup_log_summary - v2025.04.14
+/* aba_lookup_log_summary - v2026.08.19
  *	Cesar
  */
 WITH
+date_params AS (
+	SELECT
+		IF(NOW() <= TIMESTAMP '2026-08-19 13:30:00 US/Pacific',	-- backfill?
+			at_timezone(at_timezone(date_add('month', -6, date_trunc('month', NOW())), 'US/Pacific'), 'UTC'),
+			date_add('hour', -3, NOW())
+			) AS st,
+		NOW() AS ed
+),
 client AS (
-	/* client to us */
+	/* client to microservice */
 	SELECT *
 	FROM (
 		SELECT
@@ -30,25 +38,20 @@ client AS (
 		FROM
 			bank_aba_validator_prod_processed_parquet.api_log
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -3, NOW())
-				) OR (
-					NOW() <= TIMESTAMP '2025-04-14 15:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-03-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT st FROM date_params)
+					AND (SELECT ed FROM date_params)
 	) q WHERE row_number = 1
 ),
 prov AS (
-	/* us to service */
+	/* microservice to provider */
 	SELECT *
 	FROM (
 		SELECT
 			request_uuid,
 			created_at,
+			provider																					AS api_provider,
+			TRY(json_extract_scalar(request_headers, '$["X-Api-Key"]'))									AS api_x_api_key,
 			TRY(CAST(json_extract_scalar(api_result, '$.code') AS SMALLINT))							AS api_response_code,
 			api_result																					AS api_result,
 			TRY(json_extract_scalar(api_data, '$.request_uri'))											AS api_request_uri,
@@ -58,33 +61,25 @@ prov AS (
 		FROM
 			bank_aba_validator_prod_processed_parquet.bank_aba_validator
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('hour', -3, NOW())
-				) OR (
-					NOW() <= TIMESTAMP '2025-04-14 15:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= TIMESTAMP '2025-03-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT st FROM date_params)
+					AND (SELECT ed FROM date_params)
 	) q
 	WHERE row_number = 1
 )
 SELECT
 	from_unixtime(900 * floor(to_unixtime(coalesce(client.created_at, prov.created_at)) / 900))	AS dt,	/* date_trunc, 15 minute */
-	client.provider,
-	client.x_api_key,
+	COALESCE(client.provider, prov.api_provider)	AS provider,
+	COALESCE(client.x_api_key, prov.api_x_api_key)	AS x_api_key,
 	client.request_user_agent,
 	client.is_cached,
-
 	client.response_message,
 	client.response_errors,
 	client.response_code,
 	client.request_timeout,
 	client.response_timed_out,
-
 	client.request_aba,
+
 	prov.api_response_code,
 	prov.api_result,
 	prov.api_request_uri,
