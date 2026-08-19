@@ -1,10 +1,24 @@
-/* DOIS versions - v0.9.4 - 2025-02-28
+/* DOIS versions - v0.10.0 - 2026-07-27
 	Cesar Sanchez
 	See ENG-25140
 		ENG-26112
 	Data in US/Pacific
 */
 WITH
+options AS (
+	SELECT
+		NOW() < TIMESTAMP '2026-07-27 14:30:00 US/Pacific' AS backfill
+),
+date_params AS (
+	SELECT
+		IF((SELECT backfill FROM options),
+			date_add('day',  -7, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('hour', -4, NOW())
+		) AS st,
+		(
+			NOW()
+		) AS ed
+),
 res AS (
 	SELECT *
 	FROM (
@@ -20,19 +34,11 @@ res AS (
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.response
+			CROSS JOIN date_params
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 	) q
 	WHERE row_number = 1
 ),
@@ -45,19 +51,11 @@ req AS (
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.request
+			CROSS JOIN date_params
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 			AND (route_name = 'api_v2.0_ping_tree_apply' OR route_name IS NULL)
 	) q
 	WHERE row_number = 1
@@ -80,19 +78,11 @@ app AS (
 			row_number() over (partition by app.id order by app.updated_at desc) as row_number
 		FROM
 			dois_prod_processed_parquet.application_normalized app
+			CROSS JOIN date_params
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 	) q
 	WHERE row_number = 1
 ),
@@ -112,20 +102,12 @@ cnv AS (
 			row_number() over (partition by cv.id order by cv.updated_at desc) as row_number
 		FROM
 			dois_prod_processed_parquet.conversion cv
+			CROSS JOIN date_params
 			LEFT JOIN dois_prod_curated_parquet.dim_campaign on dim_campaign.id = cv.campaign_id
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 	) q
 	WHERE row_number = 1
 ),
@@ -154,19 +136,11 @@ tcb AS (
 			row_number() over (partition by uuid order by updated_at desc) as row_number
 		FROM
 			dois_prod_processed_parquet.tier_campaign_buffer tcb
+			CROSS JOIN date_params
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 		) q
 	WHERE
 		q.row_number = 1
@@ -190,19 +164,11 @@ att AS (
 			ROW_NUMBER() OVER(PARTITION BY att.id ORDER BY att.updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.attempt att
+			CROSS JOIN date_params
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-							AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-02-28 17:50:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2025-02-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-							AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st
+					AND date_params.ed
 			AND att.duped = false
 			AND att.response_code <> 203
 		) q
@@ -222,13 +188,11 @@ dat AS (
 		orig_app.affiliate_id															AS orig_affiliate_id,
 		app.ping_tree_id,
 		app.dupe																		AS app_is_dupe,
-		/*10*/
 		req.route_name																	AS req_route,
 		cnv.campaign_id																	AS cnv_campaign_id,
 		cnv.campaign																	AS cnv_campaign,
 		cnv.negotiable																	AS cnv_is_negotiable,
 		app.test,
-		/*15*/
 		app.deduplication_hash = orig_app.deduplication_hash							AS dedup_hash_matches,
 		tcb.all_pending,
 		CASE
