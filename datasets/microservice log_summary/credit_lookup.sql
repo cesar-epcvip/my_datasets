@@ -1,9 +1,17 @@
-/* credit_lookup_log_summary - v2024.12.16
+/* credit_lookup_log_summary - v2026.08.18
  *	Cesar
  */
 WITH
+date_params AS (
+	SELECT
+		IF(NOW() <= TIMESTAMP '2026-08-18 17:00:00 US/Pacific',	-- backfill?
+			at_timezone(at_timezone(date_add('month', -6, date_trunc('month', NOW())), 'US/Pacific'), 'UTC'),
+			date_add('hour', -4, NOW())
+			) AS st,
+		NOW() AS ed
+),
 client AS (
-	/* client to us */
+	/* client to microservice */
 	SELECT *
 	FROM (
 		SELECT
@@ -29,29 +37,21 @@ client AS (
 		FROM
 			credit_lookup_prod_processed_parquet.api_log
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-						AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-05-27 10:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-						AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT st FROM date_params)
+					AND (SELECT ed FROM date_params)
 	) q
 	WHERE row_number = 1
 ),
 prov AS (
-	/* us to service */
+	/* microservice to provider */
 	SELECT *
 	FROM (
 		SELECT
 			created_at,
 			request_uuid,
 			provider																			AS api_provider,
+			TRY(json_extract_scalar(request_headers, '$["X-Api-Key"]'))							AS api_x_api_key,
 			TRY(CAST(json_extract_scalar(api_result, '$.code') AS SMALLINT))					AS api_response_code,
 			api_result																			AS api_result,
 			TRY(json_extract_scalar(api_data, '$.request_uri'))									AS api_request_uri,
@@ -61,18 +61,9 @@ prov AS (
 		FROM
 			credit_lookup_prod_processed_parquet.credit_lookup
 		WHERE
-			(
-				(
-					date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_add('hour', -4, NOW())
-						AND NOW()
-				) OR (
-					NOW() <= TIMESTAMP '2025-05-27 10:30:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN TIMESTAMP '2024-07-01 00:00:00 US/Pacific' AT TIME ZONE 'UTC'
-						AND NOW()
-				)
-			)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN (SELECT st FROM date_params)
+					AND (SELECT ed FROM date_params)
 	) q
 	WHERE row_number = 1
 )
@@ -80,21 +71,18 @@ SELECT
 	from_unixtime(900 * floor(to_unixtime(COALESCE(client.created_at, prov.created_at)) / 900))								AS dt,		/* date_trunc, 15 minute */
 	date_format(from_unixtime(900 * floor(to_unixtime(COALESCE(client.created_at, prov.created_at)) / 900)) AT TIME ZONE 'US/Pacific', '%Y-%m-%d %H:%i:%s')	AS dt_pac,
 	COALESCE(client.provider, prov.api_provider)	AS provider,
-	client.x_api_key,
+	COALESCE(client.x_api_key, prov.api_x_api_key)	AS x_api_key,
 	client.is_cached,
-	/* 5 */
 	client.request_consent_url,
 	client.response_message,
 	client.response_errors,
 	client.response_code,
 	client.request_timeout,
-	/* 10 */
 	client.response_timed_out,
 
 	prov.api_response_code,
 	prov.api_result,
 	prov.api_request_uri,
-	/* 14 */
 	
 	COUNT(COALESCE(client.request_uuid, prov.request_uuid)) AS ct,
 	AVG(client.response_time) AS response_time,
