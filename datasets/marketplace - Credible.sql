@@ -1,6 +1,6 @@
-/* marketplace - Credible - grouped - v1.2.1
+/* marketplace - Credible - grouped - v1.2.2
  *	Cesar
- *	2026-06-19
+ *	2026-09-11
  *
  *	
  * epc31094	- Credible Marketplace bid win/loss report
@@ -18,6 +18,7 @@
  *	v1.2.1	- corrected lead <- result link
  *			  was mapping result.client_affiliate_click_id to lead.client_applicant_id instead of lead.uuid
  *			  keeping that map as a fallback, as some results seem to use that for some reason...
+ *	v1.2.2	- added bid conversion info to the revenue rows (like, what campaign they came from)
  *
  *	Even-style revenue grouping (hybrid / callctr / dyndec / boosted / terminate / internal)
  *	ported onto the Credible data model. Row-level output, same columns as the source
@@ -33,20 +34,14 @@ WITH
  *	single st..ed window for everything (no Even-style funded sieve), so downstream callctr/dyndec apps + their conversions must land inside the same window.
  *	Given the -15/-75d window that's usually fine, but late-funding downstream revenue could fall out.
  */
-options AS (
-	SELECT
-		(
-			NOW() < TIMESTAMP '2026-07-17 16:00:00 US/Pacific'
-		) AS backfill
-),
 date_params AS (
 	SELECT
-		IF ((SELECT backfill FROM options),
+		IF (NOW() < TIMESTAMP '2026-09-14 11:30:00 US/Pacific',
 			date_add('day',   -77, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('day',   -21, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 
-		IF ((SELECT backfill FROM options),
+		IF (NOW() < TIMESTAMP '2026-09-14 11:30:00 US/Pacific',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed,
@@ -74,9 +69,9 @@ relevant_affs AS (
 	WHERE
 		-- REGEXP_LIKE(name, '(?i)credible')
 		id IN (
-    	    3818,
-    	    3884, 3885, 3886, 4553
-    	)
+			3818,
+			3884, 3885, 3886, 4553
+		)
 ),
 
 /* attempts for marketplace leads */
@@ -514,21 +509,23 @@ dat AS (
 		NULL								AS ith_lead,
 
 		-- bid (nulled on revenue rows)
-		CAST(NULL AS BIGINT)	AS bid_attempted,
-		CAST(NULL AS BIGINT)	AS bid_success,
-		NULL					AS bid_external_id,
-		NULL					AS bid_client_application_id,
-		NULL					AS bid_campaign_id,
-		NULL					AS bid_campaign,
-		NULL					AS bid_rev,
-		NULL					AS bid_amount,
-		NULL					AS bid_type,
-		NULL					AS bid_identifier,
-		NULL					AS bid_dt,
-		NULL					AS bid_subid,
-		NULL					AS bid_accepted,
-		NULL					AS bid_value,
-		NULL					AS count_cost,
+		CAST(NULL AS BIGINT)				AS bid_attempted,
+		CAST(NULL AS BIGINT)				AS bid_success,
+		bid.external_id						AS bid_external_id,
+		bid.client_application_id			AS bid_client_application_id,
+		bid.campaign_id						AS bid_campaign_id,
+		bid.cnv_campaign					AS bid_campaign,
+		NULL								AS bid_rev,					-- direct revenue
+		bid.payout							AS bid_amount,
+
+		bidres.type							AS bid_type,
+		bidres.identifier					AS bid_identifier,
+		bidres.created_at					AS bid_dt,
+		bidres.data_subid					AS bid_subid,
+		bidres.data_bid_accepted			AS bid_accepted,
+		bidres.data_bid_value				AS bid_value,
+
+		FALSE								AS count_cost,
 
 		-- group tag (describes the result-side revenue event)
 		rev."group"							AS "group",
@@ -580,6 +577,14 @@ dat AS (
 										rev.link_created_at  < (SELECT dt_lead_to_result_link_changed FROM date_params)
 										AND element_at(split(rev.link_trk_private, ':'), -1) = lead.trk_private
 									)
+								)
+		LEFT JOIN cnv bid		ON (bid.application_id = lead.id)
+		LEFT JOIN bidres		ON (
+									bidres.created_at >  (SELECT dt_bidres_id_changed FROM date_params)
+									AND bidres.identifier = lead.uuid
+									OR
+									bidres.created_at <= (SELECT dt_bidres_id_changed FROM date_params)
+									AND bidres.data_subid = lead.trk_private
 								)
 )
 
