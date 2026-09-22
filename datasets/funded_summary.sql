@@ -1,8 +1,25 @@
-/* funded_summary - v0.13.0 - 2026-02-11
- * Cesar
+/* funded_summary - v0.14.2 - 2026-09-18
+ * @Author: Cesar Sanchez
  */
 
 WITH
+options AS (
+	SELECT NOW() < TIMESTAMP '2026-09-18 13:13:13 US/Pacific' AS backfill
+),
+date_params AS (
+	SELECT
+		IF(
+			(SELECT backfill FROM options),
+			date_trunc('month', date_add('day', -61, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('day',   -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS st,
+		
+		IF(
+			(SELECT backfill FROM options),
+			date_add('day',   -28, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+		) AS ed
+),
 aff_meta AS (
 	SELECT
 		a.id,
@@ -25,23 +42,25 @@ aff_meta AS (
 		) m ON m.aff_private_id = a.private
 ),
 /* construct a payrule timeline */
-prule AS (
-	SELECT
-		id,
-		campaign_id,
-		updated_at,
-		created_at,
-		type_name,
-		rate,
-		rate_type,
-		COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
-		fund_rate,
-		fund_rate_type,
-		ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at ASC) AS row_number
-	FROM
-		dois_prod_processed_parquet.campaign_payout_rule
-),
 prule_timeline AS (
+	WITH
+	prule AS (
+		SELECT
+			id,
+			campaign_id,
+			updated_at,
+			created_at,
+			type_name,
+			rate,
+			rate_type,
+			COALESCE(has_fund_settings, FALSE) AS has_fund_settings,
+			fund_rate,
+			fund_rate_type,
+			ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at ASC) AS row_number
+		FROM
+			dois_prod_processed_parquet.campaign_payout_rule
+	)
+
 	SELECT
 		p1.id,
 		p1.campaign_id,
@@ -72,18 +91,9 @@ tcb AS (
 		FROM
 			dois_prod_processed_parquet.tier_campaign_buffer
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, '-', month, '-', day, ' ', hour)
+				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
+					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
 	) q
 	WHERE row_number = 1
 	GROUP BY 1,2
@@ -91,8 +101,12 @@ tcb AS (
 cnv AS (
 	SELECT
 		q.*,
-		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC) AS cpg_first_sold_to,
-		COALESCE(tcb.original_campaign_id, q.campaign_id) AS original_campaign_id
+		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)	AS cpg_first_sold_to,
+		COALESCE(tcb.original_campaign_id, q.campaign_id)											AS original_campaign_id,
+
+		COUNT(q.price) OVER (PARTITION BY q.application_id)											AS sold_n_times,
+		COUNT(CASE WHEN q.boosted = TRUE THEN 1 END) OVER (PARTITION BY q.application_id)			AS lead_boosted,
+		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)		AS ith_cnv
 	FROM (
 		SELECT
 			cv.created_at,
@@ -100,6 +114,8 @@ cnv AS (
 			cv.funded_at,
 			cv.funded_cutoff_at,
 			cv.id,
+			-- cv.integration_id,
+			-- cv.integration_vertical_id,
 			cv.application_id,
 			cv.vertical_id,
 			cv.campaign_id,
@@ -111,32 +127,30 @@ cnv AS (
 			CAST(cv.price_adjustment AS DECIMAL(10,2))			AS price_adjustment,
 			CAST(cv.payout AS DECIMAL(10,2))					AS payout,
 			cv.response_time,
-			json_extract_scalar(cv.flags, '$.request_terminate') AS flags_request_terminate,
-			json_extract_scalar(cv.flags, '$.internal')			AS flags_internal,
+
+			json_extract_scalar(cv.flags, '$.internal') = 'true'				AS is_internal,
+			json_extract_scalar(cv.flags, '$.request_terminate') = 'true'		AS is_request_terminate,
+			json_extract_scalar(cv.flags, '$.secure_price_reject') = 'true'		AS is_secure_price_reject,
+			json_extract_scalar(cv.flags, '$.soft_timeout') = 'true'			AS is_soft_timeout,
+			json_extract_scalar(cv.flags, '$.unsold_boost') = 'true'			AS is_unsold_boost,
+
 			json_extract_scalar(cv.tags, '$.data.portfolio_id')	AS portfolio,
 			json_extract_scalar(cv.tags, '$.data.store_id')		AS store,
 			cv.status_name,
 			if(cv.evaluate_redirect = true, cv.redirect_status_name, 'not_evaluated') AS redirect_status_name,
-			redirect_url,
-			fallback_redirect_url,
+			cv.redirect_url,
+			cv.fallback_redirect_url,
 			cv.boosted,
 			cv.test,
 			row_number() OVER (PARTITION BY cv.id ORDER BY cv.updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.conversion cv
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, '-', month, '-', day, ' ', hour)
+				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
+					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
+			AND cv.test = FALSE
+			AND cv.status IN (4, 5)
 	) q
 		LEFT JOIN tcb ON tcb.application_id = q.application_id AND tcb.campaign_id = q.campaign_id
 	WHERE row_number = 1
@@ -146,33 +160,24 @@ disp AS (
 	FROM (
 		SELECT
 			conversion_id,
-			status,
+			-- status,
 			result,
 			COALESCE(result = 2, FALSE) AS is_funded,
 			json_extract_scalar(data, '$.raw.lender_redirect') AS redirected,
 			data,
-			updated_at,
 			CASE
 				WHEN json_extract_scalar(data, '$.raw.lender_result_reason_string') = 'Auto-Withdraw' THEN 'Auto Withdraw'
 				WHEN json_extract_scalar(data, '$.raw.lender_result_reason_string') = 'MinimumIncomeNotMetÂ' THEN 'Minimum Income Not Met'
 				ELSE json_extract_scalar(data, '$.raw.lender_result_reason_string')
 				END AS lender_result_reason,
 			created_at,
+			updated_at,
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.conversion_disposition
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, '-', month, '-', day, ' ', hour)
+				>= (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
 	) q
 	WHERE row_number = 1
 ),
@@ -225,6 +230,11 @@ app AS (
 			data_client_advertising_platform_click_id,
 			data_client_external_id,
 			data_bank_account_type,
+			data_bank_aba,
+			data_bank_name,
+			data_months_at_bank,
+			data_months_at_address,
+			data_months_at_employer,
 			data_credit_score,
 			data_credit_card_debt_amount,
 			try(lower(to_hex(sha256(to_utf8(data_user_agent))))) AS user_agent_hash,
@@ -267,18 +277,9 @@ app AS (
 					a.hour =	date_format(sieve.dt, '%H')
 				)*/
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, '-', month, '-', day, ' ', hour)
+				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
+					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
 			AND id IN (SELECT application_id FROM cnv)
 			AND test = FALSE
 	) q
@@ -295,18 +296,9 @@ res AS (
 		FROM
 			dois_prod_processed_parquet.response
 		WHERE
-			(
-				(
-					NOW() > TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						>= date_add('day', -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				) OR (
-					NOW() <= TIMESTAMP '2026-02-11 16:00:00 US/Pacific'
-					AND date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
-						BETWEEN date_trunc('month', date_add('day', -90, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-							AND date_add('day', -28, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
-				)
-			)
+			concat(year, '-', month, '-', day, ' ', hour)
+				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
+					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
 			AND request_id IN (SELECT request_id FROM app)
 	) q
 	WHERE row_number = 1
@@ -327,6 +319,7 @@ SELECT
 	  tr_camp.name					AS tr_campaign,
 	app.applicant_id,
 	app.traffic_source_id,
+	  dim_traffic_source.name		AS traffic_source,
 	app.affiliate_id,
 	  dim_affiliate.name			AS affiliate,
 	  dim_affiliate.public			AS aff_public,
@@ -370,7 +363,12 @@ SELECT
 	app.data_client_advertising_platform,
 	app.data_client_advertising_platform_click_id,
 	app.data_client_external_id,
-	app.data_bank_account_type,		/* 1: checking, 2: savings */
+	app.data_bank_account_type,						/* 1: checking, 2: savings */
+	TRY(from_base(app.data_bank_aba, 10))			AS data_bank_aba,
+	app.data_bank_name,
+	TRY(from_base(app.data_months_at_bank, 10))		AS data_months_at_bank,
+	TRY(from_base(app.data_months_at_address, 10))	AS data_months_at_address,
+	TRY(from_base(app.data_months_at_employer, 10))	AS data_months_at_employer,
 	app.data_credit_score,
 	app.data_credit_card_debt_amount,
 	  ua.mobile_flag				AS ua_mobile_flag,
@@ -403,13 +401,17 @@ SELECT
 	cnv.application_id				AS cnv_application_id,
 	cnv.portfolio					AS cnv_portfolio,
 	cnv.store						AS cnv_store,
-	cnv.flags_request_terminate		AS cnv_flags_request_terminate,
-	cnv.flags_internal				AS cnv_flags_internal,
+	is_internal						AS cnv_is_internal,
+	is_request_terminate			AS cnv_is_request_terminate,
+	is_secure_price_reject			AS cnv_is_secure_price_reject,
+	is_soft_timeout					AS cnv_is_soft_timeout,
+	is_unsold_boost					AS cnv_is_unsold_boost,
 	cnv.campaign_id					AS cnv_campaign_id,
 	  dim_partner.id				AS cnv_partner_id,
 	  dim_partner.name				AS cnv_partner,
 	  dim_integration.name			AS cnv_integration,
 	  dim_campaign.name				AS cnv_campaign,
+	  dois_mgr.name					AS cnv_manager,
 	TRY(CAST(dim_campaign.tier_threshold AS decimal(8,2)))	AS cpg_tier_threshold,
 	TRY(CAST(dim_campaign.threshold AS decimal(8,2)))		AS cpg_threshold,
 	TRY(CAST(dim_campaign.aggregator AS INTEGER))			AS cpg_aggregator,
@@ -433,9 +435,9 @@ SELECT
 	cnv.status_name				AS cnv_status,
 	cnv.redirect_status_name	AS cnv_redirect_status,
 	cnv.boosted,
-	COUNT(cnv.price) OVER(PARTITION BY app.id)												AS sold_n_times,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.boosted DESC, cnv.created_at ASC)	AS boost_idx,
-	ROW_NUMBER() OVER(PARTITION BY app.id ORDER BY cnv.created_at ASC, cnv.id ASC)			AS ith_cnv,
+	cnv.sold_n_times,
+	cnv.lead_boosted,
+	cnv.ith_cnv,
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	  dim_cpg_first.name		AS cnv_first_sold_cpg,
 	  dim_cpg_first.partner_id	AS cnv_first_sold_partner_id,
@@ -446,7 +448,7 @@ SELECT
 	TRY(CAST(dim_cpg_TT.threshold AS decimal(8,2)))			AS cnv_original_cpg_threshold,
 
 	disp.updated_at				AS disp_dt,
-	disp.status					AS disp_status,
+	-- disp.status				AS disp_status,
 	disp.result					AS disp_result,
 	disp.is_funded				AS disp_is_funded,
 	disp.redirected				AS disp_redirected,
@@ -461,6 +463,7 @@ FROM
 																		AND prl.dt_start <= cnv.created_at
 																		AND COALESCE(cnv.created_at < prl.dt_end, TRUE))
 
+	LEFT JOIN dois_prod_curated_parquet.dim_traffic_source			ON (dim_traffic_source.id = app.traffic_source_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree				ON (dim_ping_tree.id = cnv.ping_tree_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_campaign				ON (dim_campaign.id = cnv.campaign_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_campaign dim_cpg_first	ON (dim_cpg_first.id = cnv.cpg_first_sold_to)
@@ -470,6 +473,7 @@ FROM
 	LEFT JOIN dois_prod_curated_parquet.dim_tracking_code			ON (dim_tracking_code.id = app.tracking_code_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_integration				ON (dim_integration.id = dim_campaign.integration_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_partner					ON (dim_partner.id = dim_campaign.partner_id)
+	LEFT JOIN dois_prod_curated_parquet.dim_client dois_mgr			ON (dois_mgr.id = COALESCE(dim_integration.account_manager_id, dim_partner.account_manager_id))
 	LEFT JOIN dois_prod_curated_parquet.dim_site					ON (dim_site.id = app.site_id)
 	LEFT JOIN traffic_router_prod_curated_iceberg.user_agent ua		ON (ua.hash_user_agent = app.user_agent_hash)
 
