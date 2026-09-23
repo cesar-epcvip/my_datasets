@@ -1,4 +1,4 @@
-/* funded_summary - v0.15 - 2026-09-22
+/* funded_summary - v0.16 - 2026-09-23
  * @Author: Cesar Sanchez
  */
 
@@ -90,10 +90,10 @@ tcb AS (
 			ROW_NUMBER() OVER(PARTITION BY uuid ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.tier_campaign_buffer
+			CROSS JOIN date_params
 		WHERE
-			concat(year, '-', month, '-', day, ' ', hour)
-				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
-					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st AND date_params.ed
 	) q
 	WHERE row_number = 1
 	GROUP BY 1,2
@@ -101,17 +101,11 @@ tcb AS (
 cnv AS (
 	SELECT
 		q.*,
-		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)			AS cpg_first_sold_to,
-		COALESCE(tcb.original_campaign_id, q.campaign_id)													AS original_campaign_id,
+		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)	AS cpg_first_sold_to,
+		COALESCE(tcb.original_campaign_id, q.campaign_id)											AS original_campaign_id,
 
-		COUNT(q.price)												OVER (PARTITION BY q.application_id)	AS sold_n_times,
-		COUNT(CASE WHEN q.boosted = TRUE THEN 1 END)				OVER (PARTITION BY q.application_id)	AS lead_boosted,
-		COUNT(CASE WHEN q.is_internal = TRUE THEN 1 END)			OVER (PARTITION BY q.application_id)	AS lead_is_internal,
-		COUNT(CASE WHEN q.is_request_terminate = TRUE THEN 1 END)	OVER (PARTITION BY q.application_id)	AS lead_is_request_terminate,
-		COUNT(CASE WHEN q.is_secure_price_reject = TRUE THEN 1 END)	OVER (PARTITION BY q.application_id)	AS lead_is_secure_price_reject,
-		COUNT(CASE WHEN q.is_soft_timeout = TRUE THEN 1 END)		OVER (PARTITION BY q.application_id)	AS lead_is_soft_timeout,
-		COUNT(CASE WHEN q.is_unsold_boost = TRUE THEN 1 END)		OVER (PARTITION BY q.application_id)	AS lead_is_unsold_boost,
-		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)				AS ith_cnv
+		COUNT(q.price)												OVER each_app					AS app_sold_n_times,
+		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)		AS ith_cnv
 	FROM (
 		SELECT
 			cv.created_at,
@@ -139,9 +133,11 @@ cnv AS (
 			json_extract_scalar(cv.flags, '$.secure_price_reject') = 'true'		AS is_secure_price_reject,
 			json_extract_scalar(cv.flags, '$.soft_timeout') = 'true'			AS is_soft_timeout,
 			json_extract_scalar(cv.flags, '$.unsold_boost') = 'true'			AS is_unsold_boost,
+			json_extract_scalar(cv.flags, '$.buffer_redeemed') = 'true'			AS is_buffer_redeemed,
 
 			json_extract_scalar(cv.tags, '$.data.portfolio_id')	AS portfolio,
 			json_extract_scalar(cv.tags, '$.data.store_id')		AS store,
+			cv.status,
 			cv.status_name,
 			if(cv.evaluate_redirect = true, cv.redirect_status_name, 'not_evaluated') AS redirect_status_name,
 			cv.redirect_url,
@@ -150,15 +146,17 @@ cnv AS (
 			row_number() OVER (PARTITION BY cv.id ORDER BY cv.updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.conversion cv
+			CROSS JOIN date_params
 		WHERE
-			concat(year, '-', month, '-', day, ' ', hour)
-				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
-					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
-			AND cv.test = FALSE
-			AND cv.status IN (4, 5)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st AND date_params.ed
 	) q
 		LEFT JOIN tcb ON tcb.application_id = q.application_id AND tcb.campaign_id = q.campaign_id
-	WHERE row_number = 1
+	WHERE
+		q.row_number = 1
+		AND q.test = FALSE
+		AND q.status IN (4, 5)
+	WINDOW each_app AS (PARTITION BY q.application_id)
 ),
 disp AS (
 	SELECT *
@@ -180,9 +178,10 @@ disp AS (
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.conversion_disposition
+			CROSS JOIN date_params
 		WHERE
-			concat(year, '-', month, '-', day, ' ', hour)
-				>= (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				>= date_params.st
 	) q
 	WHERE row_number = 1
 ),
@@ -273,6 +272,7 @@ app AS (
 			ROW_NUMBER() OVER(PARTITION BY id ORDER BY updated_at DESC) AS row_number
 		FROM
 			dois_prod_processed_parquet.application_normalized a
+			CROSS JOIN date_params
 			/*INNER JOIN (
 				SELECT DISTINCT date_trunc('hour', created_at) dt FROM cnv
 			) sieve ON (
@@ -282,13 +282,13 @@ app AS (
 					a.hour =	date_format(sieve.dt, '%H')
 				)*/
 		WHERE
-			concat(year, '-', month, '-', day, ' ', hour)
-				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
-					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st AND date_params.ed
 			AND id IN (SELECT application_id FROM cnv)
-			AND test = FALSE
 	) q
-	WHERE row_number = 1
+	WHERE
+		q.row_number = 1
+		AND q.test = FALSE
 ),
 res AS (
 	SELECT *
@@ -300,10 +300,10 @@ res AS (
 			row_number() over (partition by request_id order by updated_at desc) AS row_number
 		FROM
 			dois_prod_processed_parquet.response
+			CROSS JOIN date_params
 		WHERE
-			concat(year, '-', month, '-', day, ' ', hour)
-				BETWEEN (SELECT DATE_FORMAT(st, '%Y-%m-%d %H') FROM date_params)
-					AND (SELECT DATE_FORMAT(ed, '%Y-%m-%d %H') FROM date_params)
+			date_parse(concat(year, '-', month, '-', day, ' ', hour), '%Y-%m-%d %H')
+				BETWEEN date_params.st AND date_params.ed
 			AND request_id IN (SELECT request_id FROM app)
 	) q
 	WHERE row_number = 1
@@ -440,20 +440,27 @@ SELECT
 	cnv.is_secure_price_reject	AS cnv_is_secure_price_reject,
 	cnv.is_soft_timeout			AS cnv_is_soft_timeout,
 	cnv.is_unsold_boost			AS cnv_is_unsold_boost,
-	cnv.sold_n_times,
-	cnv.lead_boosted,
-	cnv.lead_is_internal,
-	cnv.lead_is_request_terminate,
-	cnv.lead_is_secure_price_reject,
-	cnv.lead_is_soft_timeout,
-	cnv.lead_is_unsold_boost,
-	cnv.ith_cnv,
+	cnv.is_buffer_redeemed		AS cnv_is_buffer_redeemed,
+	
+	COUNT(cnv.price)												OVER each_orig_app		AS sold_n_times,
+	COUNT(CASE WHEN cnv.boosted = TRUE THEN 1 END)					OVER each_orig_app		AS lead_boosted,
+	COUNT(CASE WHEN cnv.is_internal = TRUE THEN 1 END)				OVER each_orig_app		AS lead_is_internal,
+	COUNT(CASE WHEN cnv.is_request_terminate = TRUE THEN 1 END)		OVER each_orig_app		AS lead_is_request_terminate,
+	COUNT(CASE WHEN cnv.is_secure_price_reject = TRUE THEN 1 END)	OVER each_orig_app		AS lead_is_secure_price_reject,
+	COUNT(CASE WHEN cnv.is_soft_timeout = TRUE THEN 1 END)			OVER each_orig_app		AS lead_is_soft_timeout,
+	COUNT(CASE WHEN cnv.is_unsold_boost = TRUE THEN 1 END)			OVER each_orig_app		AS lead_is_unsold_boost,
+	COUNT(CASE WHEN cnv.is_buffer_redeemed = TRUE THEN 1 END)		OVER each_orig_app		AS lead_is_buffer_redeemed,
+	ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)	AS ith_cnv
+	cnv.app_sold_n_times,
+	-- cnv.ith_cnv,
+	
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	  dim_cpg_first.name		AS cnv_first_sold_cpg,
 	  dim_cpg_first.partner_id	AS cnv_first_sold_partner_id,
 	  dim_par_first.name		AS cnv_first_sold_partner,
 	cnv.original_campaign_id	AS cnv_original_campaign_id,	-- identifies top tier campaign for price reject cases/
-	  dim_cpg_TT.name			AS cnv_original_campaign,
+
+	dim_cpg_TT.name											AS cnv_original_campaign,
 	TRY(CAST(dim_cpg_TT.tier_threshold AS decimal(8,2)))	AS cnv_original_cpg_tier_threshold,
 	TRY(CAST(dim_cpg_TT.threshold AS decimal(8,2)))			AS cnv_original_cpg_threshold,
 
@@ -490,3 +497,4 @@ FROM
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON (tr_epr.engagement_payout_rule_id = app.engagement_payout_rule)
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON (tr_eng.engagement_id = tr_epr.engagement_id)
 	LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON (tr_camp.campaign_id = tr_eng.campaign_id)
+WINDOW each_orig_app AS (PARTITION BY app.original_application_id)
