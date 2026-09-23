@@ -1,10 +1,10 @@
-/* funded_summary - v0.14.2 - 2026-09-18
+/* funded_summary - v0.15 - 2026-09-22
  * @Author: Cesar Sanchez
  */
 
 WITH
 options AS (
-	SELECT NOW() < TIMESTAMP '2026-09-18 13:13:13 US/Pacific' AS backfill
+	SELECT NOW() < TIMESTAMP '2026-09-22 12:12:12 US/Pacific' AS backfill
 ),
 date_params AS (
 	SELECT
@@ -101,12 +101,17 @@ tcb AS (
 cnv AS (
 	SELECT
 		q.*,
-		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)	AS cpg_first_sold_to,
-		COALESCE(tcb.original_campaign_id, q.campaign_id)											AS original_campaign_id,
+		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)			AS cpg_first_sold_to,
+		COALESCE(tcb.original_campaign_id, q.campaign_id)													AS original_campaign_id,
 
-		COUNT(q.price) OVER (PARTITION BY q.application_id)											AS sold_n_times,
-		COUNT(CASE WHEN q.boosted = TRUE THEN 1 END) OVER (PARTITION BY q.application_id)			AS lead_boosted,
-		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)		AS ith_cnv
+		COUNT(q.price)												OVER (PARTITION BY q.application_id)	AS sold_n_times,
+		COUNT(CASE WHEN q.boosted = TRUE THEN 1 END)				OVER (PARTITION BY q.application_id)	AS lead_boosted,
+		COUNT(CASE WHEN q.is_internal = TRUE THEN 1 END)			OVER (PARTITION BY q.application_id)	AS lead_is_internal,
+		COUNT(CASE WHEN q.is_request_terminate = TRUE THEN 1 END)	OVER (PARTITION BY q.application_id)	AS lead_is_request_terminate,
+		COUNT(CASE WHEN q.is_secure_price_reject = TRUE THEN 1 END)	OVER (PARTITION BY q.application_id)	AS lead_is_secure_price_reject,
+		COUNT(CASE WHEN q.is_soft_timeout = TRUE THEN 1 END)		OVER (PARTITION BY q.application_id)	AS lead_is_soft_timeout,
+		COUNT(CASE WHEN q.is_unsold_boost = TRUE THEN 1 END)		OVER (PARTITION BY q.application_id)	AS lead_is_unsold_boost,
+		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)				AS ith_cnv
 	FROM (
 		SELECT
 			cv.created_at,
@@ -128,6 +133,7 @@ cnv AS (
 			CAST(cv.payout AS DECIMAL(10,2))					AS payout,
 			cv.response_time,
 
+			cv.boosted,
 			json_extract_scalar(cv.flags, '$.internal') = 'true'				AS is_internal,
 			json_extract_scalar(cv.flags, '$.request_terminate') = 'true'		AS is_request_terminate,
 			json_extract_scalar(cv.flags, '$.secure_price_reject') = 'true'		AS is_secure_price_reject,
@@ -140,7 +146,6 @@ cnv AS (
 			if(cv.evaluate_redirect = true, cv.redirect_status_name, 'not_evaluated') AS redirect_status_name,
 			cv.redirect_url,
 			cv.fallback_redirect_url,
-			cv.boosted,
 			cv.test,
 			row_number() OVER (PARTITION BY cv.id ORDER BY cv.updated_at DESC) AS row_number
 		FROM
@@ -401,11 +406,6 @@ SELECT
 	cnv.application_id				AS cnv_application_id,
 	cnv.portfolio					AS cnv_portfolio,
 	cnv.store						AS cnv_store,
-	is_internal						AS cnv_is_internal,
-	is_request_terminate			AS cnv_is_request_terminate,
-	is_secure_price_reject			AS cnv_is_secure_price_reject,
-	is_soft_timeout					AS cnv_is_soft_timeout,
-	is_unsold_boost					AS cnv_is_unsold_boost,
 	cnv.campaign_id					AS cnv_campaign_id,
 	  dim_partner.id				AS cnv_partner_id,
 	  dim_partner.name				AS cnv_partner,
@@ -435,8 +435,18 @@ SELECT
 	cnv.status_name				AS cnv_status,
 	cnv.redirect_status_name	AS cnv_redirect_status,
 	cnv.boosted,
+	cnv.is_internal				AS cnv_is_internal,
+	cnv.is_request_terminate	AS cnv_is_request_terminate,
+	cnv.is_secure_price_reject	AS cnv_is_secure_price_reject,
+	cnv.is_soft_timeout			AS cnv_is_soft_timeout,
+	cnv.is_unsold_boost			AS cnv_is_unsold_boost,
 	cnv.sold_n_times,
 	cnv.lead_boosted,
+	cnv.lead_is_internal,
+	cnv.lead_is_request_terminate,
+	cnv.lead_is_secure_price_reject,
+	cnv.lead_is_soft_timeout,
+	cnv.lead_is_unsold_boost,
 	cnv.ith_cnv,
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	  dim_cpg_first.name		AS cnv_first_sold_cpg,
