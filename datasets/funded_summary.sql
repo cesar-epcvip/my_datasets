@@ -1,10 +1,10 @@
-/* funded_summary - v0.16 - 2026-09-23
+/* funded_summary - v0.18 - 2026-10-15
  * @Author: Cesar Sanchez
  */
 
 WITH
 options AS (
-	SELECT NOW() < TIMESTAMP '2026-09-22 12:12:12 US/Pacific' AS backfill
+	SELECT NOW() < TIMESTAMP '2026-10-15 16:00:00 US/Pacific' AS backfill
 ),
 date_params AS (
 	SELECT
@@ -101,10 +101,24 @@ tcb AS (
 cnv AS (
 	SELECT
 		q.*,
+
+		json_extract_scalar(q.tags, '$.data.portfolio_id')				AS portfolio,
+		json_extract_scalar(q.tags, '$.data.store_id')					AS store,
+
+		json_extract_scalar(q.flags, '$.internal') = 'true'				AS is_internal,
+		json_extract_scalar(q.flags, '$.request_terminate') = 'true'	AS is_request_terminate,
+		json_extract_scalar(q.flags, '$.secure_price_reject') = 'true'	AS is_secure_price_reject,
+		json_extract_scalar(q.flags, '$.soft_timeout') = 'true'			AS is_soft_timeout,
+		json_extract_scalar(q.flags, '$.unsold_boost') = 'true'			AS is_unsold_boost,
+		json_extract_scalar(q.flags, '$.buffered') = 'true'				AS is_buffered,
+		json_extract_scalar(q.flags, '$.buffer_redeemed') = 'true'		AS is_buffer_redeemed,
+
+		json_extract_scalar(q.flags, '$.redirect_utm_source')			AS rdr_utm_source,
+
 		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)	AS cpg_first_sold_to,
 		COALESCE(tcb.original_campaign_id, q.campaign_id)											AS original_campaign_id,
 
-		COUNT(q.price)												OVER each_app					AS app_sold_n_times,
+		COUNT(q.price) OVER each_app																AS app_sold_n_times,
 		ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)		AS ith_cnv
 	FROM (
 		SELECT
@@ -127,16 +141,10 @@ cnv AS (
 			CAST(cv.payout AS DECIMAL(10,2))					AS payout,
 			cv.response_time,
 
-			cv.boosted,
-			json_extract_scalar(cv.flags, '$.internal') = 'true'				AS is_internal,
-			json_extract_scalar(cv.flags, '$.request_terminate') = 'true'		AS is_request_terminate,
-			json_extract_scalar(cv.flags, '$.secure_price_reject') = 'true'		AS is_secure_price_reject,
-			json_extract_scalar(cv.flags, '$.soft_timeout') = 'true'			AS is_soft_timeout,
-			json_extract_scalar(cv.flags, '$.unsold_boost') = 'true'			AS is_unsold_boost,
-			json_extract_scalar(cv.flags, '$.buffer_redeemed') = 'true'			AS is_buffer_redeemed,
+			json_parse(cv.flags) 								AS flags,
+			json_parse(cv.tags)									AS tags,
 
-			json_extract_scalar(cv.tags, '$.data.portfolio_id')	AS portfolio,
-			json_extract_scalar(cv.tags, '$.data.store_id')		AS store,
+			cv.boosted,
 			cv.status,
 			cv.status_name,
 			if(cv.evaluate_redirect = true, cv.redirect_status_name, 'not_evaluated') AS redirect_status_name,
@@ -242,6 +250,7 @@ app AS (
 			data_credit_score,
 			data_credit_card_debt_amount,
 			try(lower(to_hex(sha256(to_utf8(data_user_agent))))) AS user_agent_hash,
+			TRY(HOUR(at_timezone(created_at, data_geo_ip_location_timezone))) AS local_application_time,
 
 			/* soft pull data */
 			data_has_unsecured_revolving,
@@ -380,6 +389,7 @@ SELECT
 	  ua.is_bot						AS ua_is_bot,
 	  ua.os_name					AS ua_os_name,
 	  ua.browser_name				AS ua_browser_name,
+	app.local_application_time,
 
 	app.data_has_unsecured_revolving,
 	app.data_unsecured_revolving_open_count,
@@ -434,12 +444,15 @@ SELECT
 	cnv.response_time			AS cnv_response_time,
 	cnv.status_name				AS cnv_status,
 	cnv.redirect_status_name	AS cnv_redirect_status,
+	cnv.rdr_utm_source			AS cnv_rdr_utm_source,
 	cnv.boosted,
+
 	cnv.is_internal				AS cnv_is_internal,
 	cnv.is_request_terminate	AS cnv_is_request_terminate,
 	cnv.is_secure_price_reject	AS cnv_is_secure_price_reject,
 	cnv.is_soft_timeout			AS cnv_is_soft_timeout,
 	cnv.is_unsold_boost			AS cnv_is_unsold_boost,
+	cnv.is_buffered				AS cnv_is_buffered,
 	cnv.is_buffer_redeemed		AS cnv_is_buffer_redeemed,
 	
 	COUNT(cnv.price)												OVER each_orig_app		AS sold_n_times,
@@ -449,10 +462,10 @@ SELECT
 	COUNT(CASE WHEN cnv.is_secure_price_reject = TRUE THEN 1 END)	OVER each_orig_app		AS lead_is_secure_price_reject,
 	COUNT(CASE WHEN cnv.is_soft_timeout = TRUE THEN 1 END)			OVER each_orig_app		AS lead_is_soft_timeout,
 	COUNT(CASE WHEN cnv.is_unsold_boost = TRUE THEN 1 END)			OVER each_orig_app		AS lead_is_unsold_boost,
+	COUNT(CASE WHEN cnv.is_buffered = TRUE THEN 1 END)				OVER each_orig_app		AS lead_is_buffered,
 	COUNT(CASE WHEN cnv.is_buffer_redeemed = TRUE THEN 1 END)		OVER each_orig_app		AS lead_is_buffer_redeemed,
-	ROW_NUMBER() OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC, q.id ASC)	AS ith_cnv
+	ROW_NUMBER()													OVER each_orig_app_seq  AS ith_cnv,
 	cnv.app_sold_n_times,
-	-- cnv.ith_cnv,
 	
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	  dim_cpg_first.name		AS cnv_first_sold_cpg,
@@ -497,4 +510,11 @@ FROM
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON (tr_epr.engagement_payout_rule_id = app.engagement_payout_rule)
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON (tr_eng.engagement_id = tr_epr.engagement_id)
 	LEFT JOIN traffic_router_prod_processed_iceberg.campaign tr_camp				ON (tr_camp.campaign_id = tr_eng.campaign_id)
-WINDOW each_orig_app AS (PARTITION BY app.original_application_id)
+WINDOW
+	each_orig_app AS (
+		PARTITION BY app.original_application_id
+	),
+	each_orig_app_seq AS (
+		PARTITION BY app.original_application_id
+		ORDER BY (DATE_ADD('millisecond', CAST(cnv.response_time * -100 AS BIGINT), cnv.created_at)) ASC, cnv.id ASC
+	)
