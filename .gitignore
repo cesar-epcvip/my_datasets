@@ -2,8 +2,11 @@ my datasets.code-workspace
 */*/cache/*
 */cache/*
 *.csv
-*.xlsx
-*.png
-knowledge/*
 *.parquet
 *.rds
+*.xlsx
+
+*.png
+knowledge/*
+tmp/*
+datasets/tests/*

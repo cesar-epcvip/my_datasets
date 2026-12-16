@@ -1,22 +1,19 @@
-/* funded_summary - v0.18 - 2026-10-15
+/* funded_summary - v0.20.2 - 2026-12-04
  * @Author: Cesar Sanchez
  */
 
 WITH
-options AS (
-	SELECT NOW() < TIMESTAMP '2026-10-15 16:00:00 US/Pacific' AS backfill
-),
 date_params AS (
 	SELECT
 		IF(
-			(SELECT backfill FROM options),
-			date_trunc('month', date_add('day', -61, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
-			date_add('day',   -32, date_trunc('day', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
+			NOW() < TIMESTAMP '2026-12-11 17:00:00 US/Pacific',
+			date_trunc('month', date_add('day', -153, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',	-- for backfill
+			date_trunc('day',   date_add('day', -32,  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS st,
 		
 		IF(
-			(SELECT backfill FROM options),
-			date_add('day',   -28, date_trunc('day',  NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',
+			NOW() < TIMESTAMP '2026-12-11 17:00:00 US/Pacific',
+			date_trunc('day',   date_add('day',  -28, NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC',	-- for backfill
 			date_add('second', -1, date_trunc('hour', NOW() AT TIME ZONE 'US/Pacific')) AT TIME ZONE 'UTC'
 		) AS ed
 ),
@@ -106,6 +103,7 @@ cnv AS (
 		json_extract_scalar(q.tags, '$.data.store_id')					AS store,
 
 		json_extract_scalar(q.flags, '$.internal') = 'true'				AS is_internal,
+		json_extract_scalar(q.flags, '$.internal_reason')				AS internal_reason,
 		json_extract_scalar(q.flags, '$.request_terminate') = 'true'	AS is_request_terminate,
 		json_extract_scalar(q.flags, '$.secure_price_reject') = 'true'	AS is_secure_price_reject,
 		json_extract_scalar(q.flags, '$.soft_timeout') = 'true'			AS is_soft_timeout,
@@ -113,6 +111,8 @@ cnv AS (
 		json_extract_scalar(q.flags, '$.buffered') = 'true'				AS is_buffered,
 		json_extract_scalar(q.flags, '$.buffer_redeemed') = 'true'		AS is_buffer_redeemed,
 
+		json_extract_scalar(q.flags, '$.boost_deprioritize_redirect')	AS deprio_redirect,
+		json_extract_scalar(q.flags, '$.response_wait_outcome')			AS wait_outcome,
 		json_extract_scalar(q.flags, '$.redirect_utm_source')			AS rdr_utm_source,
 
 		FIRST_VALUE(q.campaign_id)	OVER (PARTITION BY q.application_id ORDER BY q.created_at ASC)	AS cpg_first_sold_to,
@@ -127,6 +127,7 @@ cnv AS (
 			cv.funded_at,
 			cv.funded_cutoff_at,
 			cv.id,
+			cv.uuid,
 			-- cv.integration_id,
 			-- cv.integration_vertical_id,
 			cv.application_id,
@@ -210,6 +211,8 @@ app AS (
 			affiliate_id,
 			tracking_code_id,
 			data_client_click_id,
+			data_client_affiliate_click_id,
+			data_client_affiliate_campaign_id,
 
 			cast(flags_min_price as decimal(8,2))				AS min_price,
 			site_id,
@@ -249,7 +252,11 @@ app AS (
 			data_months_at_employer,
 			data_credit_score,
 			data_credit_card_debt_amount,
-			try(lower(to_hex(sha256(to_utf8(data_user_agent))))) AS user_agent_hash,
+			-- try(lower(to_hex(sha256(to_utf8(data_user_agent))))) AS user_agent_hash,
+			data_mobile,
+			data_bot,
+			data_user_agent_os_name,
+			data_user_agent_browser_name,
 			TRY(HOUR(at_timezone(created_at, data_geo_ip_location_timezone))) AS local_application_time,
 
 			/* soft pull data */
@@ -316,7 +323,33 @@ res AS (
 			AND request_id IN (SELECT request_id FROM app)
 	) q
 	WHERE row_number = 1
+),
+te AS (
+	SELECT
+		router_log_id,
+		source_member_id,
+		source_transaction_id,
+
+		array_agg(event) FILTER (WHERE gross_revenue > 0) AS revenue_events,
+
+		SUM(COALESCE(gross_revenue, 0))	AS revenue_T1,
+		-- SUM(COALESCE(IF(event IN ('CPC', 'LSLD', 'LFUND', 'DLSLD') AND tier_number IN (1),		gross_revenue, 0), 0))	AS revenue_T1,
+		-- SUM(COALESCE(IF(event In ('CPC', 'LSLD', 'LFUND', 'DLSLD') AND tier_number IN (30, 31),	gross_revenue, 0), 0))	AS revenue_SMS,
+		-- SUM(COALESCE(IF(event IN ('CPC', 'LSLD', 'LFUND', 'DLSLD') AND tier_number IN (70, 71),	gross_revenue, 0), 0))	AS revenue_pop_under,
+		-- SUM(COALESCE(IF(event In ('CPC', 'LSLD', 'LFUND', 'DLSLD') AND tier_number NOT IN (1, 30, 31, 70, 71),	gross_revenue, 0), 0)) AS revenue_etc,
+
+		SUM(COALESCE(IF(tier_number IN (1),	affiliate_payout, 0), 0))													AS affiliate_payout_T1,
+		SUM(affiliate_payout)																							AS affiliate_payout
+	FROM
+		traffic_router_prod_curated_iceberg.traffic_event
+		CROSS JOIN date_params
+	WHERE
+		creation_ts
+			BETWEEN date_params.st AND date_params.ed
+		AND router_log_id IN (SELECT app.router_log_id FROM app)
+	GROUP BY 1,2,3
 )
+
 SELECT
 	app.created_at					AS app_dt,
 	app.status_name					AS app_status,
@@ -326,6 +359,8 @@ SELECT
 	app.uuid						AS app_uuid,
 	app.original_application_id		AS app_id_original,
 	app.data_client_click_id		AS app_client_click_id,
+	app.data_client_affiliate_click_id AS app_client_aff_click_id,
+	app.data_client_affiliate_campaign_id AS app_client_ACID,
 	app.router_log_id				AS app_router_log_id,
 	app.engagement_payout_rule		AS app_engagement_payout_rule,
 	  tr_eng.tier_number			AS tr_engagement_tier,
@@ -385,10 +420,10 @@ SELECT
 	TRY(from_base(app.data_months_at_employer, 10))	AS data_months_at_employer,
 	app.data_credit_score,
 	app.data_credit_card_debt_amount,
-	  ua.mobile_flag				AS ua_mobile_flag,
-	  ua.is_bot						AS ua_is_bot,
-	  ua.os_name					AS ua_os_name,
-	  ua.browser_name				AS ua_browser_name,
+	app.data_mobile									AS ua_mobile_flag,
+	app.data_bot									AS ua_is_bot,
+	app.data_user_agent_os_name						AS ua_os_name,
+	app.data_user_agent_browser_name				AS ua_browser_name,
 	app.local_application_time,
 
 	app.data_has_unsecured_revolving,
@@ -448,12 +483,15 @@ SELECT
 	cnv.boosted,
 
 	cnv.is_internal				AS cnv_is_internal,
+	cnv.internal_reason			AS cnv_internal_reason,
 	cnv.is_request_terminate	AS cnv_is_request_terminate,
 	cnv.is_secure_price_reject	AS cnv_is_secure_price_reject,
 	cnv.is_soft_timeout			AS cnv_is_soft_timeout,
 	cnv.is_unsold_boost			AS cnv_is_unsold_boost,
 	cnv.is_buffered				AS cnv_is_buffered,
 	cnv.is_buffer_redeemed		AS cnv_is_buffer_redeemed,
+	cnv.deprio_redirect			AS cnv_deprio_redirect,
+	cnv.wait_outcome			AS cnv_wait_outcome,
 	
 	COUNT(cnv.price)												OVER each_orig_app		AS sold_n_times,
 	COUNT(CASE WHEN cnv.boosted = TRUE THEN 1 END)					OVER each_orig_app		AS lead_boosted,
@@ -466,7 +504,16 @@ SELECT
 	COUNT(CASE WHEN cnv.is_buffer_redeemed = TRUE THEN 1 END)		OVER each_orig_app		AS lead_is_buffer_redeemed,
 	ROW_NUMBER()													OVER each_orig_app_seq  AS ith_cnv,
 	cnv.app_sold_n_times,
-	
+
+	ROW_NUMBER() OVER each_orig_app_cpg_priority AS cnv_priority,
+
+	/* sale that should receive the redirect: the lead's primary sale, if it is neither boosted nor internal */
+	(
+		NOT COALESCE(cnv.boosted, FALSE)
+		AND NOT COALESCE(cnv.is_internal, FALSE)
+		AND ROW_NUMBER() OVER each_orig_app_cpg_priority = 1
+	)														AS cnv_expect_redirect,
+
 	cnv.cpg_first_sold_to		AS cnv_first_sold_cpg_id,		-- first campaign to buy this lead
 	  dim_cpg_first.name		AS cnv_first_sold_cpg,
 	  dim_cpg_first.partner_id	AS cnv_first_sold_partner_id,
@@ -482,16 +529,32 @@ SELECT
 	disp.result					AS disp_result,
 	disp.is_funded				AS disp_is_funded,
 	disp.redirected				AS disp_redirected,
+	disp.lender_result_reason	AS disp_result_reason,
 	disp.data					AS disp_data,
-	disp.lender_result_reason	AS disp_result_reason
+
+	te.affiliate_payout_T1		AS te_affiliate_payout_T1,
+	te.affiliate_payout			AS te_affiliate_payout,
+	array_join(te.revenue_events, '|') AS te_revenue_events
 FROM
 	cnv
 	LEFT JOIN app		ON (app.id = cnv.application_id)
 	LEFT JOIN disp		ON (disp.conversion_id = cnv.id)
 	LEFT JOIN res		ON (res.request_id = app.request_id)
-	LEFT JOIN prule_timeline prl									ON (prl.id = cnv.campaign_payout_rule_id
-																		AND prl.dt_start <= cnv.created_at
-																		AND COALESCE(cnv.created_at < prl.dt_end, TRUE))
+	LEFT JOIN te		ON (
+							(te.router_log_id = app.router_log_id)
+							AND (te.source_member_id = app.uuid)
+							AND (
+								te.source_transaction_id = app.uuid
+								OR
+								te.source_transaction_id = cnv.uuid
+							)
+						)
+
+	LEFT JOIN prule_timeline prl ON (
+							prl.id = cnv.campaign_payout_rule_id
+							AND prl.dt_start <= cnv.created_at
+							AND COALESCE(cnv.created_at < prl.dt_end, TRUE)
+						)
 
 	LEFT JOIN dois_prod_curated_parquet.dim_traffic_source			ON (dim_traffic_source.id = app.traffic_source_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_ping_tree				ON (dim_ping_tree.id = cnv.ping_tree_id)
@@ -505,7 +568,6 @@ FROM
 	LEFT JOIN dois_prod_curated_parquet.dim_partner					ON (dim_partner.id = dim_campaign.partner_id)
 	LEFT JOIN dois_prod_curated_parquet.dim_client dois_mgr			ON (dois_mgr.id = COALESCE(dim_integration.account_manager_id, dim_partner.account_manager_id))
 	LEFT JOIN dois_prod_curated_parquet.dim_site					ON (dim_site.id = app.site_id)
-	LEFT JOIN traffic_router_prod_curated_iceberg.user_agent ua		ON (ua.hash_user_agent = app.user_agent_hash)
 
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement_payout_rule tr_epr	ON (tr_epr.engagement_payout_rule_id = app.engagement_payout_rule)
 	LEFT JOIN traffic_router_prod_processed_iceberg.engagement tr_eng				ON (tr_eng.engagement_id = tr_epr.engagement_id)
@@ -516,5 +578,15 @@ WINDOW
 	),
 	each_orig_app_seq AS (
 		PARTITION BY app.original_application_id
-		ORDER BY (DATE_ADD('millisecond', CAST(cnv.response_time * -100 AS BIGINT), cnv.created_at)) ASC, cnv.id ASC
+		ORDER BY
+			(DATE_ADD('millisecond', CAST(cnv.response_time * -1000 AS BIGINT), cnv.created_at)) ASC,
+			cnv.id ASC
+	),
+	each_orig_app_cpg_priority AS (
+		PARTITION BY app.original_application_id
+		ORDER BY
+			(cnv.boosted OR cnv.is_internal) ASC,
+			GREATEST(dim_campaign.tier_threshold, dim_campaign.threshold) DESC,
+			(DATE_ADD('millisecond', CAST(cnv.response_time * -1000 AS BIGINT), cnv.created_at)) ASC,
+			cnv.id ASC
 	)
